@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.dp
 import com.metrolist.shared.constants.QueuePeekHeight
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.collapse
+import com.metrolist.shared.generated.resources.devices
 import com.metrolist.shared.generated.resources.hours
 import com.metrolist.shared.generated.resources.hours_and_minutes
 import com.metrolist.shared.generated.resources.less_than_one_minute
@@ -289,6 +290,33 @@ internal fun PlayerBottomControls(
                             contentDescription = stringResource(if (volume > 0.01f) Res.string.mute else Res.string.unmute),
                             modifier = Modifier.size(22.dp),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                if (onDeviceConnectClick != null) {
+                    FilledTonalIconButton(
+                        onClick = {
+                            hapticManager.perform(HapticEvent.PRESS)
+                            onDeviceConnectClick()
+                        },
+                        shapes = IconButtonDefaults.shapes(shape = CircleShape),
+                        modifier =
+                            Modifier
+                                .size(touchTarget)
+                                .focusedPlayerBorder(CircleShape)
+                                .navigationPopupSource()
+                                .playerControlBlend(),
+                        colors =
+                            IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = playerInactiveControlContainerColor(),
+                                contentColor = playerControlContentColor(),
+                            ),
+                    ) {
+                        Icon(
+                            MetrolistIcons.Outlined.Devices,
+                            contentDescription = stringResource(Res.string.devices),
+                            modifier = Modifier.size(24.dp),
                         )
                     }
                 }
