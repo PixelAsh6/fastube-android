@@ -149,6 +149,9 @@ import com.metrolist.shared.constants.LikedSongsOrderCustomizedKey
 import com.metrolist.shared.constants.LikedSongsRecencyJsonKey
 import com.metrolist.shared.constants.ListenBrainzApiUrlKey
 import com.metrolist.shared.constants.ListenTogetherEnabledKey
+import com.metrolist.shared.constants.FastubeRelayUrlKey
+import com.metrolist.shared.constants.FastubeNameKey
+import com.metrolist.shared.constants.FastubeLastCodeKey
 import com.metrolist.shared.constants.ListenTogetherServerMetadataKey
 import com.metrolist.shared.constants.LoudnessLevelKey
 import com.metrolist.shared.constants.LyricsActiveByRealTimingKey
@@ -798,6 +801,9 @@ class Settings(
     var listenTogetherEnabled by preference(ListenTogetherEnabledKey, true)
     var listenTogetherDesktopSession by preference("")
     var listenTogetherUsername by preference("")
+    var fastubeRelayUrl by preference(FastubeRelayUrlKey, "")
+    var fastubeName by preference(FastubeNameKey, "")
+    var fastubeLastCode by preference(FastubeLastCodeKey, "")
     var listenTogetherServerUrl by preference(DEFAULT_LISTEN_TOGETHER_SERVER_URL)
     var listenTogetherCustomServers by preference("")
     var listenTogetherServerMetadata by preference(ListenTogetherServerMetadataKey, "{}")

@@ -213,6 +213,7 @@ fun ConnectedDevicesContent(
             ?.takeIf {
                 Settings.shared.castEnabled
             }?.let { Text(stringResource(it.stringResource), color = MaterialTheme.colorScheme.error) }
+        FastubeDevicesSection()
         if (syncState.error != null || syncState.controllerIds.isNotEmpty()) DeviceConnectPlaybackStatus(syncState)
         if (deviceState != null) {
             val pairedDevices = deviceState.pairedDevices

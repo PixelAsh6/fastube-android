@@ -1187,6 +1187,16 @@ class PlayerConnection(
         }
     }
 
+    /** The PC is the speaker now: this phone's playback goes quiet. */
+    fun pauseForFastube() {
+        musicService?.player?.pause()
+    }
+
+    /** Back from the jam: local playback is allowed again. */
+    fun resumeForFastube() {
+        // Nothing to do: play() undoes the quiet state when the user wants it.
+    }
+
     override fun togglePlayPause() {
         pendingDismissContinuePlayback = false
         Settings.shared.pendingContinuePlayback = false

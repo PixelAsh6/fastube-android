@@ -5981,4 +5981,20 @@
     <string name="diagnostics_android" translatable="false">Android</string>
     <string name="linux_audio_legacy_fallback">Metrolist uses PipeWire for audio on Linux. PipeWire is unavailable, so playback is using the legacy audio output. PulseAudio users can keep listening or switch to PipeWire.</string>
     <string name="devices">Devices</string>
+    <string name="fastube_title">FasTUBE</string>
+    <string name="fastube_relay_hint">Relay URL (from the PC's settings)</string>
+    <string name="fastube_code_hint">Room code</string>
+    <string name="fastube_join">Join the PC</string>
+    <string name="fastube_create">Create Group</string>
+    <string name="fastube_leave">Leave</string>
+    <string name="fastube_end_group">End group</string>
+    <string name="fastube_guests_control">Guests control playback</string>
+    <string name="fastube_guests_add">Guests add songs</string>
+    <string name="fastube_outputs">The PC plays through</string>
+    <string name="fastube_pc_output_hint">Switch which device the PC plays through</string>
+    <string name="fastube_steering">Steering the PC</string>
+    <string name="fastube_play_here">Play on this phone</string>
+    <string name="fastube_hand_to_pc">Play on the PC</string>
+    <string name="fastube_no_relay">Set the relay URL from the PC's Settings first</string>
+    <string name="fastube_queue">The room's queue</string>
 </resources>
