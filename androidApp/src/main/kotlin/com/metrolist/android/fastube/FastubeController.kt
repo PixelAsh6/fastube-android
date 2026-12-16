@@ -66,6 +66,9 @@ object FastubeController {
     private var lastState: JsonObject? = null
     private var cachedSongs: List<SongItem> = emptyList()
 
+    /** The PC sends a window of a long queue; this is where it starts on the PC. */
+    private var windowFirst: Int = 0
+
     /**
      * Local playback started while steering: the phone's player is the PC's
      * mirror, so user presses go to the PC as requests instead.
@@ -199,7 +202,9 @@ object FastubeController {
         val songs = cachedSongs
         if (songs.isEmpty()) return
         val tick = room.tick
-        val index = (tick?.num("i") ?: state.num("index")).toInt().coerceIn(0, songs.lastIndex)
+        val first = state.num("first").toInt()
+        windowFirst = first
+        val index = ((tick?.num("i") ?: state.num("index")) - first).toInt().coerceIn(0, songs.lastIndex)
         val wantId = (tick?.text("vid") ?: state.text("vid")).ifBlank { songs[index].id }
         val ids = songs.joinToString("|") { it.id }
         val pos = tick?.num("pos") ?: state.num("pos")
@@ -283,7 +288,8 @@ object FastubeController {
 
     fun requestSeek(positionMs: Long) = requestValue("seek", "pos", positionMs.coerceAtLeast(0L))
 
-    fun requestJump(index: Int) = requestValue("jump", "index", index)
+    /** [index] is a row of the mirrored queue; the PC counts from its own start. */
+    fun requestJump(index: Int) = requestValue("jump", "index", index + windowFirst)
 
     fun requestVolume(v: Float) = requestValue("vol", "v", v.toDouble().coerceIn(0.0, 1.0))
 

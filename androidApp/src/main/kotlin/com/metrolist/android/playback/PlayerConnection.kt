@@ -1286,7 +1286,7 @@ class PlayerConnection(
     }
 
     override fun setVolume(volume: Float) {
-        if (steer.steeringActive && !steer.speakerPhone) return
+        if (steer.steeringActive && !steer.speakerPhone.value) return
         if (AndroidDeviceConnect.intercept(DcPlaybackCommand(DcPlaybackAction.VOLUME, volume = volume))) return
         if (deferUntilConnected { setVolume(volume) }) return
         val service = musicService ?: return
