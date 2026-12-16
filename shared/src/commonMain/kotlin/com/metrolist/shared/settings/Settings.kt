@@ -152,6 +152,8 @@ import com.metrolist.shared.constants.ListenTogetherEnabledKey
 import com.metrolist.shared.constants.FastubeRelayUrlKey
 import com.metrolist.shared.constants.FastubeNameKey
 import com.metrolist.shared.constants.FastubeLastCodeKey
+import com.metrolist.shared.constants.FastubeDeviceIdKey
+import com.metrolist.shared.constants.FastubeDeviceLinkedKey
 import com.metrolist.shared.constants.ListenTogetherServerMetadataKey
 import com.metrolist.shared.constants.LoudnessLevelKey
 import com.metrolist.shared.constants.LyricsActiveByRealTimingKey
