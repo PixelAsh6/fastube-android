@@ -12,12 +12,12 @@
 
 package com.metrolist.shared.ui.components
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -33,7 +33,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.heading
@@ -49,15 +48,16 @@ import com.metrolist.shared.generated.resources.fastube_create
 import com.metrolist.shared.generated.resources.fastube_device_id_hint
 import com.metrolist.shared.generated.resources.fastube_device_title
 import com.metrolist.shared.generated.resources.fastube_end_group
+import com.metrolist.shared.generated.resources.fastube_group_title
 import com.metrolist.shared.generated.resources.fastube_guests_add
 import com.metrolist.shared.generated.resources.fastube_guests_control
-import com.metrolist.shared.generated.resources.fastube_group_title
 import com.metrolist.shared.generated.resources.fastube_join
 import com.metrolist.shared.generated.resources.fastube_leave
 import com.metrolist.shared.generated.resources.fastube_outputs
 import com.metrolist.shared.generated.resources.fastube_relay_hint
 import com.metrolist.shared.generated.resources.fastube_title
 import com.metrolist.shared.settings.Settings
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
@@ -263,7 +263,10 @@ private fun deviceOutputs(
     }
 }
 
-internal fun rowShape(index: Int, count: Int): RoundedCornerShape =
+internal fun rowShape(
+    index: Int,
+    count: Int,
+): RoundedCornerShape =
     RoundedCornerShape(
         topStart = if (index == 0) 20.dp else 5.dp,
         topEnd = if (index == 0) 20.dp else 5.dp,

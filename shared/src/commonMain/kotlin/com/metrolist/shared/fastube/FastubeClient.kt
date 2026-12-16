@@ -9,7 +9,6 @@
 
 package com.metrolist.shared.fastube
 
-import com.metrolist.shared.fastube.FastubeWire as W
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.websocket.DefaultClientWebSocketSession
 import io.ktor.client.plugins.websocket.webSocketSession
@@ -38,6 +37,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import com.metrolist.shared.fastube.FastubeWire as W
 
 /** The room as the client sees it, updated by every wire message. */
 data class FastubeRoom(
@@ -63,12 +63,28 @@ enum class FastubePhase { CLOSED, CONNECTING, CONNECTED, RECONNECTING }
 enum class FastubeMode { JAM, DEVICE }
 
 sealed interface FastubeEvent {
-    data class Welcome(val room: FastubeRoom) : FastubeEvent
-    data class Updated(val room: FastubeRoom) : FastubeEvent
+    data class Welcome(
+        val room: FastubeRoom,
+    ) : FastubeEvent
+
+    data class Updated(
+        val room: FastubeRoom,
+    ) : FastubeEvent
+
     /** A guest's control request, for the host to apply. */
-    data class Request(val from: String, val name: String, val cmd: JsonObject) : FastubeEvent
-    data class Notice(val text: String) : FastubeEvent
-    data class Closed(val reason: String?) : FastubeEvent
+    data class Request(
+        val from: String,
+        val name: String,
+        val cmd: JsonObject,
+    ) : FastubeEvent
+
+    data class Notice(
+        val text: String,
+    ) : FastubeEvent
+
+    data class Closed(
+        val reason: String?,
+    ) : FastubeEvent
 }
 
 /**
@@ -112,37 +128,40 @@ class FastubeClient(
         if (_phase.value != FastubePhase.CLOSED) return false
         _phase.value = FastubePhase.CONNECTING
         _room.value = FastubeRoom()
-        val base = when (relay.substringBefore("://")) {
-            "https" -> "wss://" + relay.substringAfter("://")
-            "http" -> "ws://" + relay.substringAfter("://")
-            else -> relay
-        }
-        val url = buildString {
-            append(base.trimEnd('/'))
-            append(if (mode == FastubeMode.DEVICE) "/device/" else "/jam/")
-            append(code)
-            append("?create=")
-            append(if (create) "1" else "0")
-            append("&v=1")
-            if (mode == FastubeMode.JAM) {
-                append("&name=")
-                append(W.encodeParam(name))
-                if (remote) append("&role=remote")
-                if (avatar != null) {
-                    append("&avatar=")
-                    append(W.encodeParam(avatar))
+        val base =
+            when (relay.substringBefore("://")) {
+                "https" -> "wss://" + relay.substringAfter("://")
+                "http" -> "ws://" + relay.substringAfter("://")
+                else -> relay
+            }
+        val url =
+            buildString {
+                append(base.trimEnd('/'))
+                append(if (mode == FastubeMode.DEVICE) "/device/" else "/jam/")
+                append(code)
+                append("?create=")
+                append(if (create) "1" else "0")
+                append("&v=1")
+                if (mode == FastubeMode.JAM) {
+                    append("&name=")
+                    append(W.encodeParam(name))
+                    if (remote) append("&role=remote")
+                    if (avatar != null) {
+                        append("&avatar=")
+                        append(W.encodeParam(avatar))
+                    }
                 }
             }
-        }
-        val session = try {
-            withTimeout(10_000L) {
-                client.webSocketSession { this.url(url) }
+        val session =
+            try {
+                withTimeout(10_000L) {
+                    client.webSocketSession { this.url(url) }
+                }
+            } catch (e: Exception) {
+                _phase.value = FastubePhase.CLOSED
+                _events.emit(FastubeEvent.Closed(e.message ?: "timed out"))
+                return false
             }
-        } catch (e: Exception) {
-            _phase.value = FastubePhase.CLOSED
-            _events.emit(FastubeEvent.Closed(e.message ?: "timed out"))
-            return false
-        }
         socket = session
         _phase.value = FastubePhase.CONNECTED
         this.session = scope.launch { run(session) }
@@ -155,12 +174,13 @@ class FastubeClient(
     }
 
     private suspend fun run(session: DefaultClientWebSocketSession) {
-        val keepalive = scope.launch {
-            while (true) {
-                delay(25_000L)
-                sendJson(JsonObject(W.mapOf("t" to "ping", "c" to W.now())))
+        val keepalive =
+            scope.launch {
+                while (true) {
+                    delay(25_000L)
+                    sendJson(JsonObject(W.mapOf("t" to "ping", "c" to W.now())))
+                }
             }
-        }
         try {
             for (frame in session.incoming) {
                 val text = (frame as? Frame.Text)?.readText() ?: continue
@@ -177,73 +197,88 @@ class FastubeClient(
     }
 
     private suspend fun handle(text: String) {
-        val obj = try {
-            json.parseToJsonElement(text).jsonObject
-        } catch (e: Exception) {
-            return
-        }
+        val obj =
+            try {
+                json.parseToJsonElement(text).jsonObject
+            } catch (e: Exception) {
+                return
+            }
         when (obj["t"]?.jsonPrimitive?.content) {
             "welcome" -> {
-                _room.value = FastubeRoom(
-                    you = obj.str("you"),
-                    host = obj.str("host"),
-                    control = obj.bool("control"),
-                    queueAllowed = obj.bool("queue", true),
-                    members = obj.arr("members"),
-                    state = obj["state"]?.jsonObject,
-                    tick = obj["tick"]?.jsonObject,
-                    hostOutput = obj.strOrNull("output"),
-                    hostOutputs = obj.strList("dests"),
-                )
+                _room.value =
+                    FastubeRoom(
+                        you = obj.str("you"),
+                        host = obj.str("host"),
+                        control = obj.bool("control"),
+                        queueAllowed = obj.bool("queue", true),
+                        members = obj.arr("members"),
+                        state = obj["state"]?.jsonObject,
+                        tick = obj["tick"]?.jsonObject,
+                        hostOutput = obj.strOrNull("output"),
+                        hostOutputs = obj.strList("dests"),
+                    )
                 _events.emit(FastubeEvent.Welcome(_room.value))
             }
+
             "members" -> {
-                _room.value = _room.value.copy(
-                    host = obj.str("host"),
-                    members = obj.arr("members"),
-                    hostOutput = obj.strOrNull("output") ?: _room.value.hostOutput,
-                )
+                _room.value =
+                    _room.value.copy(
+                        host = obj.str("host"),
+                        members = obj.arr("members"),
+                        hostOutput = obj.strOrNull("output") ?: _room.value.hostOutput,
+                    )
                 _events.emit(FastubeEvent.Updated(_room.value))
             }
+
             "control" -> {
-                _room.value = _room.value.copy(
-                    control = obj.bool("on"),
-                    queueAllowed = obj.bool("queue", true),
-                )
+                _room.value =
+                    _room.value.copy(
+                        control = obj.bool("on"),
+                        queueAllowed = obj.bool("queue", true),
+                    )
                 _events.emit(FastubeEvent.Updated(_room.value))
             }
+
             "state" -> {
                 val ts = obj["ts"]?.jsonPrimitive?.longOrNull ?: 0L
                 _room.value = _room.value.copy(state = obj, tick = obj)
                 _events.emit(FastubeEvent.Updated(_room.value.copy(state = obj)))
             }
+
             "tick" -> {
                 _room.value = _room.value.copy(tick = obj)
                 _events.emit(FastubeEvent.Updated(_room.value))
             }
+
             "req" -> {
                 val cmd = obj["cmd"]?.jsonObject ?: return
                 _events.emit(FastubeEvent.Request(obj.str("from"), obj.str("name"), cmd))
             }
+
             "vol" -> {
                 // Guests hear the host's volume as part of their own state.
                 _events.emit(FastubeEvent.Updated(_room.value))
             }
+
             "hostinfo" -> {
                 // The device channel's standalone frame: what the PC plays
                 // through, and what it could switch to.
-                _room.value = _room.value.copy(
-                    hostOutput = obj.strOrNull("output"),
-                    hostOutputs = obj.strList("dests"),
-                )
+                _room.value =
+                    _room.value.copy(
+                        hostOutput = obj.strOrNull("output"),
+                        hostOutputs = obj.strList("dests"),
+                    )
                 _events.emit(FastubeEvent.Updated(_room.value))
             }
+
             "controllers" -> {
                 // Host-side bookkeeping; a controller ignores it.
             }
+
             "error" -> {
                 _events.emit(FastubeEvent.Notice(obj.strOrNull("msg") ?: obj.str("code")))
             }
+
             "ended" -> {
                 _room.value = _room.value.copy(ended = true)
                 _events.emit(FastubeEvent.Updated(_room.value))
@@ -273,23 +308,28 @@ class FastubeClient(
     suspend fun sendState(state: JsonObject) = sendJson(JsonObject(W.mapOf("t" to "state") + state))
 
     /** Host: a periodic playhead, so joiners land where the song is. */
-    suspend fun sendTick(vid: String, posMs: Long, playing: Boolean, ts: Long = W.now()) =
-        sendJson(
-            JsonObject(
-                W.mapOf("t" to "tick", "vid" to vid, "pos" to posMs, "playing" to playing, "ts" to ts)
-            ),
-        )
+    suspend fun sendTick(
+        vid: String,
+        posMs: Long,
+        playing: Boolean,
+        ts: Long = W.now(),
+    ) = sendJson(
+        JsonObject(
+            W.mapOf("t" to "tick", "vid" to vid, "pos" to posMs, "playing" to playing, "ts" to ts),
+        ),
+    )
 
     /** Host: what guests may do. */
-    suspend fun setControl(on: Boolean, queue: Boolean) =
-        sendJson(JsonObject(W.mapOf("t" to "control", "on" to on, "queue" to queue)))
+    suspend fun setControl(
+        on: Boolean,
+        queue: Boolean,
+    ) = sendJson(JsonObject(W.mapOf("t" to "control", "on" to on, "queue" to queue)))
 
     /** Guest: ask the host for a playback command (`{"k":"seek","pos":ms}`). */
     suspend fun request(cmd: JsonObject) = sendJson(JsonObject(W.mapOf("t" to "req", "cmd" to cmd)))
 
     /** Ask the host to switch its output device (a `req` with the `out` kind). */
-    suspend fun setOutput(name: String) =
-        request(JsonObject(W.mapOf("k" to "out", "name" to name)))
+    suspend fun setOutput(name: String) = request(JsonObject(W.mapOf("k" to "out", "name" to name)))
 
     /** Host: close the room for everyone. */
     suspend fun end() = sendJson(JsonObject(W.mapOf("t" to "end")))

@@ -14,8 +14,8 @@ import com.metrolist.android.playback.PlayerConnection
 import com.metrolist.shared.fastube.FastubeManager
 import com.metrolist.shared.fastube.FastubePhase
 import com.metrolist.shared.model.ArtistTiny
-import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -41,6 +41,7 @@ object FastubeController {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private val _steering = MutableStateFlow(false)
+
     /** The phone is a steering member of the PC's room and its player is muted. */
     val steering: StateFlow<Boolean> = _steering.asStateFlow()
 
@@ -60,26 +61,28 @@ object FastubeController {
     fun bind(connection: PlayerConnection) {
         playerConnection = connection
         mirrorJob?.cancel()
-        mirrorJob = FastubeManager.scope.launch {
-            FastubeManager.phase.collect { phase ->
-                val room = FastubeManager.room.value
-                // The device channel has no welcome frame and no members: a
-                // linked phone steers by its link, not by the room shape.
-                val steering =
-                    phase == FastubePhase.CONNECTED &&
-                    (FastubeManager.deviceLinked || (room.you.isNotEmpty() && room.you != room.host))
-                if (steering && !_steering.value) enterSteering(connection)
-                if (!steering && _steering.value) exitSteering(connection)
+        mirrorJob =
+            FastubeManager.scope.launch {
+                FastubeManager.phase.collect { phase ->
+                    val room = FastubeManager.room.value
+                    // The device channel has no welcome frame and no members: a
+                    // linked phone steers by its link, not by the room shape.
+                    val steering =
+                        phase == FastubePhase.CONNECTED &&
+                            (FastubeManager.deviceLinked || (room.you.isNotEmpty() && room.you != room.host))
+                    if (steering && !_steering.value) enterSteering(connection)
+                    if (!steering && _steering.value) exitSteering(connection)
+                }
             }
-        }
         roomJob?.cancel()
-        roomJob = FastubeManager.scope.launch {
-            FastubeManager.room.collect { room ->
-                if (!_steering.value) return@collect
-                room.state?.let { mirrorState(it) }
-                room.tick?.let { mirrorTick(it) }
+        roomJob =
+            FastubeManager.scope.launch {
+                FastubeManager.room.collect { room ->
+                    if (!_steering.value) return@collect
+                    room.state?.let { mirrorState(it) }
+                    room.tick?.let { mirrorTick(it) }
+                }
             }
-        }
         // Set up once: a linked phone picks its PC back up when the app starts.
         if (FastubeManager.phase.value == FastubePhase.CLOSED &&
             Settings.shared.fastubeDeviceLinked &&
@@ -196,21 +199,28 @@ object FastubeController {
     fun requestVolume(v: Float) = request(jsonRequest("vol", v = v))
 
     fun requestAdd(song: SongItem) {
-        val track = JsonObject(
-            mapOf(
-                "id" to jsonPrimitive(song.id),
-                "title" to jsonPrimitive(song.title),
-                "artists" to JsonArray(song.artists.map { JsonObject(mapOf("name" to jsonPrimitive(it.name))) }),
-                "thumbs" to JsonArray(emptyList()),
-            ),
-        )
+        val track =
+            JsonObject(
+                mapOf(
+                    "id" to jsonPrimitive(song.id),
+                    "title" to jsonPrimitive(song.title),
+                    "artists" to JsonArray(song.artists.map { JsonObject(mapOf("name" to jsonPrimitive(it.name))) }),
+                    "thumbs" to JsonArray(emptyList()),
+                ),
+            )
         request(JsonObject(mapOf("k" to jsonPrimitive("add"), "track" to track)))
     }
 
-    private fun jsonRequest(kind: String, positionMs: Long = 0, index: Int = 0, v: Float = 0f): JsonObject {
-        val fields = mutableMapOf<String, kotlinx.serialization.json.JsonElement>(
-            "k" to jsonPrimitive(kind),
-        )
+    private fun jsonRequest(
+        kind: String,
+        positionMs: Long = 0,
+        index: Int = 0,
+        v: Float = 0f,
+    ): JsonObject {
+        val fields =
+            mutableMapOf<String, kotlinx.serialization.json.JsonElement>(
+                "k" to jsonPrimitive(kind),
+            )
         when (kind) {
             "seek" -> fields["pos"] = jsonPrimitive(positionMs)
             "jump" -> fields["index"] = jsonPrimitive(index)
@@ -220,8 +230,12 @@ object FastubeController {
     }
 
     private fun jsonPrimitive(v: String) = kotlinx.serialization.json.JsonPrimitive(v)
+
     private fun jsonPrimitive(v: Long) = kotlinx.serialization.json.JsonPrimitive(v)
+
     private fun jsonPrimitive(v: Int) = kotlinx.serialization.json.JsonPrimitive(v)
+
     private fun jsonPrimitive(v: Double) = kotlinx.serialization.json.JsonPrimitive(v)
+
     private fun jsonPrimitive(v: Float) = kotlinx.serialization.json.JsonPrimitive(v.toDouble())
 }

@@ -16,15 +16,17 @@ import com.metrolist.shared.network.createHttpClient
 import com.metrolist.shared.settings.Settings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 object FastubeManager {
-    val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // Dispatchers.IO is JVM-only (internal on native); the session's work
+    // is delay-and-socket waiting, so the default pool carries it fine.
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     val client = FastubeClient(createHttpClient(), scope)
 
@@ -51,15 +53,19 @@ object FastubeManager {
         return "PC:$out"
     }
 
-    fun displayName(): String =
-        Settings.shared.fastubeName.ifBlank { Settings.shared.listenTogetherUsername.ifBlank { "Guest" } }
+    fun displayName(): String = Settings.shared.fastubeName.ifBlank { Settings.shared.listenTogetherUsername.ifBlank { "Guest" } }
 
     /**
      * Join the room `code` on the saved relay. `create` makes the room and
      * makes this member the host; `remote` joins as a steering-only member
      * (the phone controlling the PC). A jam join replaces a device link.
      */
-    suspend fun connect(code: String, create: Boolean, remote: Boolean, avatar: String? = null): Boolean {
+    suspend fun connect(
+        code: String,
+        create: Boolean,
+        remote: Boolean,
+        avatar: String? = null,
+    ): Boolean {
         val relay = Settings.shared.fastubeRelayUrl.trim()
         if (relay.isBlank()) {
             client.emitNoRelay()
@@ -93,17 +99,21 @@ object FastubeManager {
     }
 
     /** Rejoin after every drop while the link is wanted. */
-    private fun watchRejoin(base: String, id: String) {
+    private fun watchRejoin(
+        base: String,
+        id: String,
+    ) {
         rejoin?.cancel()
-        rejoin = scope.launch {
-            while (isActive) {
-                client.phase.first { it == FastubePhase.CLOSED }
-                if (!deviceLinked) return@launch
-                delay(20_000L)
-                if (!deviceLinked || client.phase.value != FastubePhase.CLOSED) continue
-                client.join(base, id, displayName(), create = false, remote = false, mode = FastubeMode.DEVICE)
+        rejoin =
+            scope.launch {
+                while (isActive) {
+                    client.phase.first { it == FastubePhase.CLOSED }
+                    if (!deviceLinked) return@launch
+                    delay(20_000L)
+                    if (!deviceLinked || client.phase.value != FastubePhase.CLOSED) continue
+                    client.join(base, id, displayName(), create = false, remote = false, mode = FastubeMode.DEVICE)
+                }
             }
-        }
     }
 
     /** The device link is no longer wanted (the phone plays on its own). */

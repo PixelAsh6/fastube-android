@@ -13,7 +13,8 @@ object FastubeCode {
     private const val ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
     /** Six characters, like the PC's own codes. */
-    fun newCode(): String = buildString {
-        repeat(6) { append(ALPHABET[Random.Default.nextInt(ALPHABET.length)]) }
-    }
+    fun newCode(): String =
+        buildString {
+            repeat(6) { append(ALPHABET[Random.Default.nextInt(ALPHABET.length)]) }
+        }
 }

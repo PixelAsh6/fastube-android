@@ -107,6 +107,11 @@ import com.metrolist.shared.constants.ExplicitOnlyKey
 import com.metrolist.shared.constants.ExpressiveMiniPlayerArtworkPlaybackKey
 import com.metrolist.shared.constants.ExpressiveMiniPlayerCookieArtworkKey
 import com.metrolist.shared.constants.ExpressiveMiniPlayerShapeMotionKey
+import com.metrolist.shared.constants.FastubeDeviceIdKey
+import com.metrolist.shared.constants.FastubeDeviceLinkedKey
+import com.metrolist.shared.constants.FastubeLastCodeKey
+import com.metrolist.shared.constants.FastubeNameKey
+import com.metrolist.shared.constants.FastubeRelayUrlKey
 import com.metrolist.shared.constants.FloatingNavBarKey
 import com.metrolist.shared.constants.FloatingTopBarKey
 import com.metrolist.shared.constants.ForceBottomNavBarKey
@@ -149,11 +154,6 @@ import com.metrolist.shared.constants.LikedSongsOrderCustomizedKey
 import com.metrolist.shared.constants.LikedSongsRecencyJsonKey
 import com.metrolist.shared.constants.ListenBrainzApiUrlKey
 import com.metrolist.shared.constants.ListenTogetherEnabledKey
-import com.metrolist.shared.constants.FastubeRelayUrlKey
-import com.metrolist.shared.constants.FastubeNameKey
-import com.metrolist.shared.constants.FastubeLastCodeKey
-import com.metrolist.shared.constants.FastubeDeviceIdKey
-import com.metrolist.shared.constants.FastubeDeviceLinkedKey
 import com.metrolist.shared.constants.ListenTogetherServerMetadataKey
 import com.metrolist.shared.constants.LoudnessLevelKey
 import com.metrolist.shared.constants.LyricsActiveByRealTimingKey

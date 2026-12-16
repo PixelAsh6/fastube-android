@@ -25,45 +25,49 @@ internal object FastubeWire {
 
     fun encodeParam(v: String): String = v.encodeURLParameter()
 
-    fun mapOf(vararg pairs: Pair<String, Any?>): Map<String, JsonElement> =
-        pairs.associate { (k, v) -> k to toElement(v) }
+    fun mapOf(vararg pairs: Pair<String, Any?>): Map<String, JsonElement> = pairs.associate { (k, v) -> k to toElement(v) }
 
-    fun toElement(v: Any?): JsonElement = when (v) {
-        null -> JsonNull
-        is JsonElement -> v
-        is String -> JsonPrimitive(v)
-        is Boolean -> JsonPrimitive(v)
-        is Int -> JsonPrimitive(v)
-        is Long -> JsonPrimitive(v)
-        is Double -> JsonPrimitive(v)
-        is Map<*, *> -> JsonObject(v.entries.associate { (k, e) -> k.toString() to toElement(e) })
-        is List<*> -> JsonArray(v.map { toElement(it) })
-        else -> JsonPrimitive(v.toString())
-    }
+    fun toElement(v: Any?): JsonElement =
+        when (v) {
+            null -> JsonNull
+            is JsonElement -> v
+            is String -> JsonPrimitive(v)
+            is Boolean -> JsonPrimitive(v)
+            is Int -> JsonPrimitive(v)
+            is Long -> JsonPrimitive(v)
+            is Double -> JsonPrimitive(v)
+            is Map<*, *> -> JsonObject(v.entries.associate { (k, e) -> k.toString() to toElement(e) })
+            is List<*> -> JsonArray(v.map { toElement(it) })
+            else -> JsonPrimitive(v.toString())
+        }
 }
 
 internal fun JsonObject.str(key: String): String = strOrNull(key) ?: ""
 
 internal fun JsonObject.strOrNull(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
 
-internal fun JsonObject.bool(key: String, default: Boolean = false): Boolean =
-    this[key]?.jsonPrimitive?.booleanOrNull ?: default
+internal fun JsonObject.bool(
+    key: String,
+    default: Boolean = false,
+): Boolean = this[key]?.jsonPrimitive?.booleanOrNull ?: default
 
 internal fun JsonObject.num(key: String): Long = this[key]?.jsonPrimitive?.longOrNull ?: 0L
 
-internal fun JsonObject.arr(key: String): List<JsonObject> =
-    (this[key] as? JsonArray)?.mapNotNull { (it as? JsonObject) } ?: emptyList()
+internal fun JsonObject.arr(key: String): List<JsonObject> = (this[key] as? JsonArray)?.mapNotNull { (it as? JsonObject) } ?: emptyList()
 
 internal fun JsonObject.strList(key: String): List<String> =
     (this[key] as? JsonArray)?.mapNotNull { it.jsonPrimitive.contentOrNull } ?: emptyList()
 
-internal operator fun Map<String, JsonElement>.plus(other: Map<String, JsonElement>): JsonObject =
-    JsonObject(this + other)
+internal operator fun Map<String, JsonElement>.plus(other: Map<String, JsonElement>): JsonObject = JsonObject(this + other)
 
 /** A guest request command by kind: `{"k":"jump","index":3}` and friends. */
-fun requestJson(kind: String, value: Int): JsonObject = JsonObject(
-    mapOf(
-        "k" to JsonPrimitive(kind),
-        if (kind == "jump") "index" to JsonPrimitive(value) else "pos" to JsonPrimitive(value),
-    ),
-)
+fun requestJson(
+    kind: String,
+    value: Int,
+): JsonObject =
+    JsonObject(
+        mapOf(
+            "k" to JsonPrimitive(kind),
+            if (kind == "jump") "index" to JsonPrimitive(value) else "pos" to JsonPrimitive(value),
+        ),
+    )
