@@ -23,7 +23,7 @@ on:
 jobs:
   build:
     name: Windows manager
-    runs-on: ${{ inputs.test-signing && 'windows-2025' || 'blacksmith-2vcpu-windows-2025' }}
+    runs-on: ${{ inputs.test-signing && 'windows-2025' || 'windows-latest' }}
     timeout-minutes: 20
     permissions:
       contents: read

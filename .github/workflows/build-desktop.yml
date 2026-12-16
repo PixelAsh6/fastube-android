@@ -25,7 +25,7 @@ concurrency:
 jobs:
   changes:
     name: Read package version
-    runs-on: ${{ inputs.windows-test-signing && 'ubuntu-latest' || 'blacksmith-2vcpu-ubuntu-2604' }}
+    runs-on: ${{ inputs.windows-test-signing && 'ubuntu-latest' || 'ubuntu-latest' }}
     timeout-minutes: 5
     permissions:
       contents: read

@@ -60,7 +60,7 @@ jobs:
   package:
     name: ${{ matrix.arch }} ZIP
     # Blacksmith has no Windows ARM64 runners; GitHub's native one avoids cross-building the runtime and launcher.
-    runs-on: ${{ matrix.arch == 'arm64' && (inputs.test-signing-version && 'windows-11-arm' || vars.WINDOWS_ARM64_RUNNER || 'windows-11-arm') || (inputs.test-signing-version && 'windows-2025' || 'blacksmith-4vcpu-windows-2025') }}
+    runs-on: ${{ matrix.arch == 'arm64' && (inputs.test-signing-version && 'windows-11-arm' || vars.WINDOWS_ARM64_RUNNER || 'windows-11-arm') || (inputs.test-signing-version && 'windows-2025' || 'windows-latest') }}
     timeout-minutes: ${{ matrix.arch == 'arm64' && 60 || 30 }}
     strategy:
       fail-fast: false
