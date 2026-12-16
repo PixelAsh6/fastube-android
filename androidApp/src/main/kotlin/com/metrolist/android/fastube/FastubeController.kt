@@ -44,6 +44,9 @@ import kotlin.math.abs
 /** The playhead this far from the PC's is corrected; closer than that is the network's delay. */
 private const val DRIFT_MS = 1500L
 
+/** How long a queue that was just loaded whole is left alone, however far it seems off. */
+private const val RELOAD_EVERY_MS = 5000L
+
 object FastubeController {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
@@ -68,6 +71,9 @@ object FastubeController {
 
     /** The PC sends a window of a long queue; this is where it starts on the PC. */
     private var windowFirst: Int = 0
+
+    /** When the queue was last loaded whole: a song that keeps going missing must not reload it every tick. */
+    private var lastReloadAt: Long = 0L
 
     /**
      * Local playback started while steering: the phone's player is the PC's
@@ -205,7 +211,13 @@ object FastubeController {
         val first = state.num("first").toInt()
         windowFirst = first
         val index = ((tick?.num("i") ?: state.num("index")) - first).toInt().coerceIn(0, songs.lastIndex)
-        val wantId = (tick?.text("vid") ?: state.text("vid")).ifBlank { songs[index].id }
+        val vid = tick?.text("vid") ?: state.text("vid")
+        if (vid.isBlank()) {
+            // Nothing plays on the PC: nothing plays here either.
+            if (connection.isPlaying.value) connection.setPlayingFromRemote(false)
+            return
+        }
+        val wantId = vid
         val ids = songs.joinToString("|") { it.id }
         val pos = tick?.num("pos") ?: state.num("pos")
 
@@ -219,6 +231,7 @@ object FastubeController {
             val local = connection.queueState.value
             if (!grew || local.entries.none { it.song.id == wantId }) {
                 connection.playQueueFromRemote(songs, index, "FasTUBE")
+                lastReloadAt = System.currentTimeMillis()
                 landed = true
             }
         }
@@ -232,12 +245,15 @@ object FastubeController {
                     ?.id
             if (here != wantId) {
                 val at = local.entries.indexOfFirst { it.song.id == wantId }
+                val stale = System.currentTimeMillis() - lastReloadAt > RELOAD_EVERY_MS
                 if (at >= 0) {
                     connection.skipToQueueItemFromRemote(at)
-                } else {
+                    landed = true
+                } else if (stale) {
                     connection.playQueueFromRemote(songs, index, "FasTUBE")
+                    lastReloadAt = System.currentTimeMillis()
+                    landed = true
                 }
-                landed = true
             }
         }
         if (landed || abs(connection.currentPositionMs() - pos) > DRIFT_MS) {

@@ -1159,6 +1159,10 @@ class PlayerConnection(
     private val widgetPlaybackMutex = Mutex()
 
     suspend fun togglePlayPauseFromWidget() {
+        if (steer.steeringActive) {
+            togglePlayPause()
+            return
+        }
         if (!_isConnected.value) {
             togglePlayPause()
             return
