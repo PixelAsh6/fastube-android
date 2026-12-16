@@ -59,6 +59,9 @@ data class FastubeRoom(
 
 enum class FastubePhase { CLOSED, CONNECTING, CONNECTED, RECONNECTING }
 
+/** Which relay endpoint a client talks to: the jam room, or the PC's device channel. */
+enum class FastubeMode { JAM, DEVICE }
+
 sealed interface FastubeEvent {
     data class Welcome(val room: FastubeRoom) : FastubeEvent
     data class Updated(val room: FastubeRoom) : FastubeEvent
@@ -93,7 +96,9 @@ class FastubeClient(
 
     /**
      * Join (or create, `create = true`) the room `code` on `relay`
-     * (`https://...`, the socket scheme follows it).
+     * (`https://...`, the socket scheme follows it). In [FastubeMode.DEVICE]
+     * the code is the PC's device id and the path is `/device/{id}`: the PC's
+     * own channel, no room, no members.
      */
     suspend fun join(
         relay: String,
@@ -102,6 +107,7 @@ class FastubeClient(
         create: Boolean,
         remote: Boolean,
         avatar: String? = null,
+        mode: FastubeMode = FastubeMode.JAM,
     ): Boolean {
         if (_phase.value != FastubePhase.CLOSED) return false
         _phase.value = FastubePhase.CONNECTING
@@ -113,17 +119,19 @@ class FastubeClient(
         }
         val url = buildString {
             append(base.trimEnd('/'))
-            append("/jam/")
+            append(if (mode == FastubeMode.DEVICE) "/device/" else "/jam/")
             append(code)
             append("?create=")
             append(if (create) "1" else "0")
-            append("&name=")
-            append(W.encodeParam(name))
             append("&v=1")
-            if (remote) append("&role=remote")
-            if (avatar != null) {
-                append("&avatar=")
-                append(W.encodeParam(avatar))
+            if (mode == FastubeMode.JAM) {
+                append("&name=")
+                append(W.encodeParam(name))
+                if (remote) append("&role=remote")
+                if (avatar != null) {
+                    append("&avatar=")
+                    append(W.encodeParam(avatar))
+                }
             }
         }
         val session = try {
@@ -221,6 +229,18 @@ class FastubeClient(
                 // Guests hear the host's volume as part of their own state.
                 _events.emit(FastubeEvent.Updated(_room.value))
             }
+            "hostinfo" -> {
+                // The device channel's standalone frame: what the PC plays
+                // through, and what it could switch to.
+                _room.value = _room.value.copy(
+                    hostOutput = obj.strOrNull("output"),
+                    hostOutputs = obj.strList("dests"),
+                )
+                _events.emit(FastubeEvent.Updated(_room.value))
+            }
+            "controllers" -> {
+                // Host-side bookkeeping; a controller ignores it.
+            }
             "error" -> {
                 _events.emit(FastubeEvent.Notice(obj.strOrNull("msg") ?: obj.str("code")))
             }
@@ -267,8 +287,9 @@ class FastubeClient(
     /** Guest: ask the host for a playback command (`{"k":"seek","pos":ms}`). */
     suspend fun request(cmd: JsonObject) = sendJson(JsonObject(W.mapOf("t" to "req", "cmd" to cmd)))
 
-    /** Host: switch the PC's output device (the `out` wire command). */
-    suspend fun setOutput(name: String) = sendJson(JsonObject(W.mapOf("t" to "out", "name" to name)))
+    /** Ask the host to switch its output device (a `req` with the `out` kind). */
+    suspend fun setOutput(name: String) =
+        request(JsonObject(W.mapOf("k" to "out", "name" to name)))
 
     /** Host: close the room for everyone. */
     suspend fun end() = sendJson(JsonObject(W.mapOf("t" to "end")))

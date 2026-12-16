@@ -5997,4 +5997,8 @@
     <string name="fastube_hand_to_pc">Play on the PC</string>
     <string name="fastube_no_relay">Set the relay URL from the PC's Settings first</string>
     <string name="fastube_queue">The room's queue</string>
+    <string name="fastube_device_title">Device control</string>
+    <string name="fastube_device_id_hint">The PC's device id (from its settings card)</string>
+    <string name="fastube_connect_device">Connect the PC</string>
+    <string name="fastube_group_title">Group Control</string>
 </resources>

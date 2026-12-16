@@ -804,6 +804,8 @@ class Settings(
     var fastubeRelayUrl by preference(FastubeRelayUrlKey, "")
     var fastubeName by preference(FastubeNameKey, "")
     var fastubeLastCode by preference(FastubeLastCodeKey, "")
+    var fastubeDeviceId by preference(FastubeDeviceIdKey, "")
+    var fastubeDeviceLinked by preference(FastubeDeviceLinkedKey, false)
     var listenTogetherServerUrl by preference(DEFAULT_LISTEN_TOGETHER_SERVER_URL)
     var listenTogetherCustomServers by preference("")
     var listenTogetherServerMetadata by preference(ListenTogetherServerMetadataKey, "{}")

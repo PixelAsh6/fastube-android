@@ -817,6 +817,10 @@ class PlayerConnection(
     ) {
         Settings.shared.pendingContinuePlayback = false
         if (song.isUnavailable) return
+        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
+            com.metrolist.android.fastube.FastubeController.requestAdd(song)
+            return
+        }
         val generation = reserveExplicitPlaybackGeneration()
         if (AndroidListenTogetherManager.isGuestPlaybackLocked) {
             listenTogetherPlaybackRequestsState.tryEmit(ListenTogetherPlaybackRequest(song = song))
@@ -1038,6 +1042,11 @@ class PlayerConnection(
         startVideo: Boolean = false,
     ) {
         Settings.shared.pendingContinuePlayback = false
+        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
+            // A playlist press while steering adds its first song to the PC's queue.
+            songs.firstOrNull()?.let { com.metrolist.android.fastube.FastubeController.requestAdd(it) }
+            return
+        }
         if (songs.any { it.isUnavailable }) {
             val queue = MusicQueue().apply { setQueue(songs, startIndex) }
             if (queue.items.value.isNotEmpty()) {
@@ -1176,6 +1185,10 @@ class PlayerConnection(
     fun play() {
         pendingDismissContinuePlayback = false
         Settings.shared.pendingContinuePlayback = false
+        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
+            com.metrolist.android.fastube.FastubeController.requestToggle()
+            return
+        }
         if (deferUntilConnected { play() }) return
         if (AndroidListenTogetherManager.isGuestPlaybackLocked) return
         if (AndroidDeviceConnect.intercept(DcPlaybackCommand(DcPlaybackAction.PLAY), expectedQueue = _queueSnapshot.value)) return
@@ -1200,6 +1213,10 @@ class PlayerConnection(
     override fun togglePlayPause() {
         pendingDismissContinuePlayback = false
         Settings.shared.pendingContinuePlayback = false
+        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
+            com.metrolist.android.fastube.FastubeController.requestToggle()
+            return
+        }
         if (deferUntilConnected { togglePlayPause() }) return
         if (AndroidListenTogetherManager.isGuestPlaybackLocked) return
         val action =
@@ -1231,6 +1248,10 @@ class PlayerConnection(
     ) {
         if (_currentSong.value?.isLive == true || _currentPlaybackResource.value?.isLive == true) return
         if (AndroidListenTogetherManager.isGuestPlaybackLocked) return
+        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
+            com.metrolist.android.fastube.FastubeController.requestSeek(position)
+            return
+        }
         if (AndroidDeviceConnect.intercept(DcPlaybackCommand(DcPlaybackAction.SEEK, positionMs = position))) return
         seekToInternal(position, publishToRoom = true, source = source)
     }
@@ -1287,6 +1308,10 @@ class PlayerConnection(
 
     private fun skipToNext(expectedSongId: String?) {
         if (AndroidListenTogetherManager.isGuestPlaybackLocked) return
+        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
+            com.metrolist.android.fastube.FastubeController.requestSkip()
+            return
+        }
         PlaybackSelections.select()
         if (AndroidDeviceConnect.intercept(DcPlaybackCommand(DcPlaybackAction.NEXT))) return
         skipToNextInternal(local = true, expectedSongId = expectedSongId)
@@ -1313,6 +1338,10 @@ class PlayerConnection(
 
     override fun skipToPrevious() {
         if (AndroidListenTogetherManager.isGuestPlaybackLocked) return
+        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
+            com.metrolist.android.fastube.FastubeController.requestPrev()
+            return
+        }
         PlaybackSelections.select()
         if (AndroidDeviceConnect.intercept(DcPlaybackCommand(DcPlaybackAction.PREVIOUS))) return
         skipToPreviousInternal(local = true)
