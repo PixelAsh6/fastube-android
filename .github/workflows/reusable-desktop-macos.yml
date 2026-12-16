@@ -70,7 +70,7 @@ on:
 jobs:
   package:
     name: ${{ matrix.arch }}
-    runs-on: ${{ matrix.arch == 'x64' && inputs.x64-use-intel-runner && 'macos-15-intel' || format('macos-15{0}', inputs.flex-scheduling inputs.flex-scheduling && '' || '')inputs.flex-scheduling && '' || '') '' || '') }}
+    runs-on: ${{ matrix.arch == 'x64' && inputs.x64-use-intel-runner && 'macos-15-intel' || 'macos-15' }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
