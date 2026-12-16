@@ -86,12 +86,6 @@ val appModule =
             )
         }
 
-        single<com.metrolist.android.fastube.FastubeController> {
-            com.metrolist.android.fastube.FastubeController
-                .bind(get())
-            com.metrolist.android.fastube.FastubeController
-        }
-
         single<PlaylistWidgetManager> {
             PlaylistWidgetManager(
                 context = androidContext(),

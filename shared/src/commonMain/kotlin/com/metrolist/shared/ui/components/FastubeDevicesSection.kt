@@ -4,8 +4,8 @@
  *
  * The FasTUBE section of the devices sheet, in two blocks: Device control
  * (the PC's own channel - the id from its settings card, linked once, the
- * phone rejoins on its own) and Group Control (the jam room, join by code).
- * The playback transfers arrive with the player bridge.
+ * phone rejoins on its own; where the sound comes out; the PC's volume) and
+ * Group Control (the jam room, join by code).
  */
 
 @file:OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -23,12 +23,15 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import com.metrolist.shared.fastube.FastubeCode
 import com.metrolist.shared.fastube.FastubeManager
 import com.metrolist.shared.fastube.FastubePhase
+import com.metrolist.shared.fastube.FastubeRoom
 import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.fastube_code_hint
 import com.metrolist.shared.generated.resources.fastube_connect_device
@@ -54,7 +58,9 @@ import com.metrolist.shared.generated.resources.fastube_guests_control
 import com.metrolist.shared.generated.resources.fastube_join
 import com.metrolist.shared.generated.resources.fastube_leave
 import com.metrolist.shared.generated.resources.fastube_outputs
+import com.metrolist.shared.generated.resources.fastube_pc_volume
 import com.metrolist.shared.generated.resources.fastube_relay_hint
+import com.metrolist.shared.generated.resources.fastube_this_phone
 import com.metrolist.shared.generated.resources.fastube_title
 import com.metrolist.shared.settings.Settings
 import kotlinx.coroutines.launch
@@ -81,19 +87,35 @@ internal fun FastubeDevicesSection(modifier: Modifier = Modifier) {
 
         // Device control: the PC's own channel. Connecting is saved; after
         // that the phone follows the PC until Leave is pressed.
-        Text(
-            stringResource(Res.string.fastube_device_title),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.semantics { heading() },
-        )
+        BlockTitle(stringResource(Res.string.fastube_device_title))
         val deviceConnected = linked && phase != FastubePhase.CLOSED
         if (deviceConnected) {
             Text(
                 FastubeManager.pcLabel(),
                 style = MaterialTheme.typography.titleMedium,
             )
-            deviceOutputs(room, scope)
+            // Where the sound comes out: this phone, or one of the PC's outputs.
+            BlockLabel(stringResource(Res.string.fastube_outputs))
+            val onPhone = room.speaker == "phone"
+            OutputRow(
+                name = stringResource(Res.string.fastube_this_phone),
+                active = onPhone,
+                first = true,
+                last = room.hostOutputs.isEmpty(),
+            ) {
+                scope.launch { FastubeManager.client.requestSpeaker(!onPhone) }
+            }
+            room.hostOutputs.forEachIndexed { index, name ->
+                OutputRow(
+                    name = name,
+                    active = !onPhone && name == room.hostOutput,
+                    first = false,
+                    last = index == room.hostOutputs.lastIndex,
+                ) {
+                    scope.launch { FastubeManager.client.setOutput(name) }
+                }
+            }
+            if (!onPhone) PcVolume(room)
             Button(
                 onClick = { scope.launch { FastubeManager.disconnect() } },
                 shapes = ButtonDefaults.shapes(),
@@ -140,57 +162,10 @@ internal fun FastubeDevicesSection(modifier: Modifier = Modifier) {
 
         // Group Control: the jam room, join by code - separate from the
         // device link above in every way.
-        Text(
-            stringResource(Res.string.fastube_group_title),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.semantics { heading() },
-        )
+        BlockTitle(stringResource(Res.string.fastube_group_title))
         val jamConnected = !linked && phase != FastubePhase.CLOSED
         if (jamConnected) {
-            val isHost = room.you == room.host
-            if (room.hostOutputs.isNotEmpty()) {
-                Text(
-                    stringResource(Res.string.fastube_outputs),
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                deviceOutputs(room, scope)
-            }
-            if (isHost) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(stringResource(Res.string.fastube_guests_control))
-                    Switch(
-                        checked = room.control,
-                        onCheckedChange = { on ->
-                            scope.launch { FastubeManager.client.setControl(on, room.queueAllowed) }
-                        },
-                    )
-                }
-                Row(
-                    Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(stringResource(Res.string.fastube_guests_add))
-                    Switch(
-                        checked = room.queueAllowed,
-                        onCheckedChange = { on ->
-                            scope.launch { FastubeManager.client.setControl(room.control, on) }
-                        },
-                    )
-                }
-            }
-            Button(
-                onClick = { scope.launch { FastubeManager.disconnect() } },
-                shapes = ButtonDefaults.shapes(),
-            ) {
-                Text(stringResource(if (isHost) Res.string.fastube_end_group else Res.string.fastube_leave))
-            }
+            JamControls(room, scope)
         } else {
             OutlinedTextField(
                 value = code,
@@ -236,40 +211,130 @@ internal fun FastubeDevicesSection(modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun deviceOutputs(
-    room: com.metrolist.shared.fastube.FastubeRoom,
-    scope: kotlinx.coroutines.CoroutineScope,
-) {
-    if (room.hostOutputs.isEmpty()) return
+private fun BlockTitle(text: String) {
     Text(
-        stringResource(Res.string.fastube_outputs),
+        text,
+        style = MaterialTheme.typography.titleSmall,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier.semantics { heading() },
+    )
+}
+
+@Composable
+private fun BlockLabel(text: String) {
+    Text(
+        text,
         style = MaterialTheme.typography.titleSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        room.hostOutputs.forEachIndexed { index, name ->
-            Surface(
-                onClick = { scope.launch { FastubeManager.client.setOutput(name) } },
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                shape = rowShape(index, room.hostOutputs.size),
-            ) {
-                Text(
-                    name,
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                )
-            }
-        }
+}
+
+/** One place the sound can come out. The one it comes out of now is highlighted. */
+@Composable
+private fun OutputRow(
+    name: String,
+    active: Boolean,
+    first: Boolean,
+    last: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        color =
+            if (active) {
+                MaterialTheme.colorScheme.secondaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+        shape =
+            RoundedCornerShape(
+                topStart = if (first) 20.dp else 5.dp,
+                topEnd = if (first) 20.dp else 5.dp,
+                bottomStart = if (last) 20.dp else 5.dp,
+                bottomEnd = if (last) 20.dp else 5.dp,
+            ),
+    ) {
+        Text(
+            name,
+            style = MaterialTheme.typography.bodyLarge,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+        )
     }
 }
 
-internal fun rowShape(
-    index: Int,
-    count: Int,
-): RoundedCornerShape =
-    RoundedCornerShape(
-        topStart = if (index == 0) 20.dp else 5.dp,
-        topEnd = if (index == 0) 20.dp else 5.dp,
-        bottomStart = if (index == count - 1) 20.dp else 5.dp,
-        bottomEnd = if (index == count - 1) 20.dp else 5.dp,
-    )
+/** The PC's volume, moved from here while the PC is the speaker. */
+@Composable
+private fun PcVolume(room: FastubeRoom) {
+    val scope = rememberCoroutineScope()
+    var shown by remember { mutableFloatStateOf(room.pcVolume ?: 1f) }
+    var moving by remember { mutableStateOf(false) }
+    LaunchedEffect(room.pcVolume) {
+        if (!moving) room.pcVolume?.let { shown = it }
+    }
+    Row(
+        Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            stringResource(Res.string.fastube_pc_volume),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Slider(
+            value = shown,
+            onValueChange = {
+                moving = true
+                shown = it
+            },
+            onValueChangeFinished = {
+                moving = false
+                scope.launch { FastubeManager.client.requestVolume(shown.toDouble()) }
+            },
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+/** The host's toggles, and the way out of the room. */
+@Composable
+private fun JamControls(
+    room: FastubeRoom,
+    scope: kotlinx.coroutines.CoroutineScope,
+) {
+    val isHost = room.you == room.host
+    if (isHost) {
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(stringResource(Res.string.fastube_guests_control))
+            Switch(
+                checked = room.control,
+                onCheckedChange = { on ->
+                    scope.launch { FastubeManager.client.setControl(on, room.queueAllowed) }
+                },
+            )
+        }
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(stringResource(Res.string.fastube_guests_add))
+            Switch(
+                checked = room.queueAllowed,
+                onCheckedChange = { on ->
+                    scope.launch { FastubeManager.client.setControl(room.control, on) }
+                },
+            )
+        }
+    }
+    Button(
+        onClick = { scope.launch { FastubeManager.disconnect() } },
+        shapes = ButtonDefaults.shapes(),
+    ) {
+        Text(stringResource(if (isHost) Res.string.fastube_end_group else Res.string.fastube_leave))
+    }
+}

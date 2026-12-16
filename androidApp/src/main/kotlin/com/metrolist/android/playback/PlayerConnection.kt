@@ -79,6 +79,9 @@ import kotlinx.coroutines.withTimeout
 import org.jetbrains.compose.resources.getString
 import timber.log.Timber
 
+/** The phone's steering bridge: while it is active, playback goes to the PC as requests. */
+private val steer get() = com.metrolist.android.fastube.FastubeController
+
 val LocalPlayerConnection = staticCompositionLocalOf<PlayerConnection?> { null }
 
 data class ListenTogetherPlaybackRequest(
@@ -519,6 +522,9 @@ class PlayerConnection(
             Settings.shared.pendingContinuePlayback = false
         }
         refreshPersistedPreview()
+        // The phone's steering bridge hangs off the one connection every
+        // screen uses, so it is up from the first frame.
+        steer.bind(this)
     }
 
     fun refreshPersistedPreview() {
@@ -817,9 +823,8 @@ class PlayerConnection(
     ) {
         Settings.shared.pendingContinuePlayback = false
         if (song.isUnavailable) return
-        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
-            com.metrolist.android.fastube.FastubeController
-                .requestAdd(song)
+        if (steer.steeringActive) {
+            steer.requestPlay(song)
             return
         }
         val generation = reserveExplicitPlaybackGeneration()
@@ -881,6 +886,10 @@ class PlayerConnection(
     private val SongItem.startsRadio: Boolean get() = !isPodcast && !isLocal && !id.startsWith("local_")
 
     fun playNext(song: SongItem) {
+        if (steer.steeringActive) {
+            steer.requestPlayNext(song)
+            return
+        }
         addToQueue(song, playNext = true)
     }
 
@@ -899,6 +908,8 @@ class PlayerConnection(
 
     override fun playNextQueueEntry(entryKey: Long) {
         if (deferUntilConnected { playNextQueueEntry(entryKey) }) return
+        // The queue is the PC's while steering; an in-queue move has no request.
+        if (steer.steeringActive) return
         val player = musicService?.player ?: return
         val state = player.queueState.value
         val index = queueEntryIndex(state, entryKey) ?: return
@@ -1043,12 +1054,8 @@ class PlayerConnection(
         startVideo: Boolean = false,
     ) {
         Settings.shared.pendingContinuePlayback = false
-        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
-            // A playlist press while steering adds its first song to the PC's queue.
-            songs.firstOrNull()?.let {
-                com.metrolist.android.fastube.FastubeController
-                    .requestAdd(it)
-            }
+        if (steer.steeringActive) {
+            steer.requestQueue(songs, startIndex, queueTitle)
             return
         }
         if (songs.any { it.isUnavailable }) {
@@ -1189,9 +1196,8 @@ class PlayerConnection(
     fun play() {
         pendingDismissContinuePlayback = false
         Settings.shared.pendingContinuePlayback = false
-        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
-            com.metrolist.android.fastube.FastubeController
-                .requestToggle()
+        if (steer.steeringActive) {
+            steer.requestResume()
             return
         }
         if (deferUntilConnected { play() }) return
@@ -1218,8 +1224,8 @@ class PlayerConnection(
     override fun togglePlayPause() {
         pendingDismissContinuePlayback = false
         Settings.shared.pendingContinuePlayback = false
-        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
-            com.metrolist.android.fastube.FastubeController
+        if (steer.steeringActive) {
+            steer
                 .requestToggle()
             return
         }
@@ -1254,8 +1260,8 @@ class PlayerConnection(
     ) {
         if (_currentSong.value?.isLive == true || _currentPlaybackResource.value?.isLive == true) return
         if (AndroidListenTogetherManager.isGuestPlaybackLocked) return
-        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
-            com.metrolist.android.fastube.FastubeController
+        if (steer.steeringActive) {
+            steer
                 .requestSeek(position)
             return
         }
@@ -1280,6 +1286,7 @@ class PlayerConnection(
     }
 
     override fun setVolume(volume: Float) {
+        if (steer.steeringActive && !steer.speakerPhone) return
         if (AndroidDeviceConnect.intercept(DcPlaybackCommand(DcPlaybackAction.VOLUME, volume = volume))) return
         if (deferUntilConnected { setVolume(volume) }) return
         val service = musicService ?: return
@@ -1315,8 +1322,8 @@ class PlayerConnection(
 
     private fun skipToNext(expectedSongId: String?) {
         if (AndroidListenTogetherManager.isGuestPlaybackLocked) return
-        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
-            com.metrolist.android.fastube.FastubeController
+        if (steer.steeringActive) {
+            steer
                 .requestSkip()
             return
         }
@@ -1346,8 +1353,8 @@ class PlayerConnection(
 
     override fun skipToPrevious() {
         if (AndroidListenTogetherManager.isGuestPlaybackLocked) return
-        if (com.metrolist.android.fastube.FastubeController.steeringActive) {
-            com.metrolist.android.fastube.FastubeController
+        if (steer.steeringActive) {
+            steer
                 .requestPrev()
             return
         }
@@ -1375,6 +1382,10 @@ class PlayerConnection(
         toIndex: Int = -1,
     ) {
         if (deferUntilConnected { skipToQueueItem(index, expectedQueue, toIndex) }) return
+        if (steer.steeringActive) {
+            if (toIndex < 0) steer.requestJump(index)
+            return
+        }
         if (AndroidListenTogetherManager.isGuestPlaybackLocked) return
         val player = musicService?.player ?: return
         if (player.queueSnapshot() != expectedQueue) return
@@ -1392,6 +1403,12 @@ class PlayerConnection(
 
     override fun skipToQueueEntry(entryKey: Long) {
         if (deferUntilConnected { skipToQueueEntry(entryKey) }) return
+        if (steer.steeringActive) {
+            musicService?.player?.queueState?.value?.let { state ->
+                queueEntryIndex(state, entryKey)?.let { steer.requestJump(it) }
+            }
+            return
+        }
         if (AndroidListenTogetherManager.isGuestPlaybackLocked) return
         val player = musicService?.player ?: return
         val state = player.queueState.value
@@ -1432,6 +1449,10 @@ class PlayerConnection(
 
     fun setRepeatMode(mode: Int) {
         if (deferUntilConnected { setRepeatMode(mode) }) return
+        if (steer.steeringActive) {
+            steer.requestRepeat(mode)
+            return
+        }
         if (AndroidDeviceConnect.intercept(
                 DcPlaybackCommand(DcPlaybackAction.REPEAT, repeatMode = mode.toDeviceConnectRepeatMode()),
             )
@@ -1449,6 +1470,10 @@ class PlayerConnection(
 
     override fun toggleShuffle() {
         if (deferUntilConnected { toggleShuffle() }) return
+        if (steer.steeringActive) {
+            steer.requestShuffle(!com.metrolist.shared.fastube.FastubeManager.room.value.shuffle)
+            return
+        }
         if (AndroidDeviceConnect.intercept(
                 DcPlaybackCommand(
                     DcPlaybackAction.SHUFFLE,
@@ -1495,6 +1520,10 @@ class PlayerConnection(
 
     override fun startRadio(song: SongItem) {
         if (song.isUnavailable) return
+        if (steer.steeringActive) {
+            steer.requestPlay(song)
+            return
+        }
         playWhenConnected(reserveExplicitPlaybackGeneration()) {
             if (AndroidListenTogetherManager.isGuestPlaybackLocked) {
                 listenTogetherPlaybackRequestsState.tryEmit(ListenTogetherPlaybackRequest(song = song))
@@ -1506,6 +1535,7 @@ class PlayerConnection(
 
     override fun selectQueueChip(chipId: String) {
         if (deferUntilConnected { selectQueueChip(chipId) }) return
+        if (steer.steeringActive) return
         musicService?.selectQueueChip(chipId)
     }
 
@@ -1579,6 +1609,10 @@ class PlayerConnection(
     ) {
         if (AndroidListenTogetherManager.isGuestPlaybackLocked || songs.isEmpty()) return
         if (deferUntilConnected { addToQueue(songs, playNext) }) return
+        if (steer.steeringActive) {
+            steer.requestAddMany(songs, playNext)
+            return
+        }
         val preparedSongs =
             BlockedContent.filterPlayableSongs(songs).map { song ->
                 if (song.queueSourceTitle.isRecommendationGeneratedQueueSource()) {
@@ -1650,6 +1684,7 @@ class PlayerConnection(
         indices: Set<Int>,
         expectedQueue: MusicQueueSnapshot = _queueSnapshot.value,
     ): QueueRemoval? {
+        if (steer.steeringActive) return null
         val player = musicService?.player ?: return null
         val sync = AndroidDeviceConnect.manager.remote
         if (AndroidListenTogetherManager.isGuestPlaybackLocked || player.queueSnapshot() != expectedQueue) return null
@@ -1727,7 +1762,7 @@ class PlayerConnection(
         expectedQueue: MusicQueueSnapshot = _queueSnapshot.value,
         updatedItem: SongItem? = null,
     ) {
-        if (AndroidListenTogetherManager.isGuestPlaybackLocked) return
+        if (AndroidListenTogetherManager.isGuestPlaybackLocked || steer.steeringActive) return
         val player = musicService?.player ?: return
         if (player.queueSnapshot() != expectedQueue) return
         if (AndroidDeviceConnect.intercept(
@@ -1750,7 +1785,7 @@ class PlayerConnection(
         toEntryKey: Long,
         updatedItem: SongItem?,
     ): Boolean {
-        if (AndroidListenTogetherManager.isGuestPlaybackLocked) return false
+        if (AndroidListenTogetherManager.isGuestPlaybackLocked || steer.steeringActive) return false
         val player = musicService?.player ?: return false
         val state = player.queueState.value
         val from = queueEntryIndex(state, fromEntryKey) ?: return false
@@ -1773,7 +1808,7 @@ class PlayerConnection(
     }
 
     override fun reorderQueueEntries(entryKeys: List<Long>): Boolean {
-        if (AndroidListenTogetherManager.isGuestPlaybackLocked) return false
+        if (AndroidListenTogetherManager.isGuestPlaybackLocked || steer.steeringActive) return false
         val player = musicService?.player ?: return false
         val entries = player.queueState.value.entries
         if (entryKeys.size != entries.size || entryKeys.toSet() != entries.map { it.key }.toSet()) return false
@@ -1928,6 +1963,29 @@ class PlayerConnection(
         if (deferUntilConnected { setPlaybackSpeedFromRemote(speed) }) return
         val normalizedSpeed = normalizePlaybackTempo(speed) ?: return
         musicService?.player?.setPlaybackSpeed(normalizedSpeed)
+    }
+
+    /** The mirror jumps within its own queue: a song change on the PC is a skip here, not a reload. */
+    fun skipToQueueItemFromRemote(index: Int) {
+        if (deferUntilConnected { skipToQueueItemFromRemote(index) }) return
+        val player = musicService?.player ?: return
+        player.skipToQueueItem(index, resumePlayback = player.wantsPlayback)
+    }
+
+    /**
+     * The PC's modes on a phone that mirrors it. The queue arrives in play order, so
+     * shuffle only lights the button; repeat is real, since it decides what follows a song.
+     */
+    fun setModesFromRemote(
+        shuffle: Boolean,
+        repeatMode: Int,
+    ) {
+        if (deferUntilConnected { setModesFromRemote(shuffle, repeatMode) }) return
+        _shuffleModeEnabled.value = shuffle
+        if (_repeatMode.value != repeatMode) {
+            musicService?.media3Player?.repeatMode = repeatMode
+            _repeatMode.value = repeatMode
+        }
     }
 
     fun setVolumeFromRemote(volume: Float) {

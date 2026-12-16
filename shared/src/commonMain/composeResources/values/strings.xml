@@ -5990,7 +5990,9 @@
     <string name="fastube_end_group">End group</string>
     <string name="fastube_guests_control">Guests control playback</string>
     <string name="fastube_guests_add">Guests add songs</string>
-    <string name="fastube_outputs">The PC plays through</string>
+    <string name="fastube_outputs">Play on</string>
+    <string name="fastube_this_phone">This phone</string>
+    <string name="fastube_pc_volume">PC volume</string>
     <string name="fastube_pc_output_hint">Switch which device the PC plays through</string>
     <string name="fastube_steering">Steering the PC</string>
     <string name="fastube_play_here">Play on this phone</string>

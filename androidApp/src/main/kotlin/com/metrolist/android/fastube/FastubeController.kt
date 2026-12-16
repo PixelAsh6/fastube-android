@@ -2,20 +2,26 @@
  * FasTUBE Metro (C) 2026
  * Licensed under GPL-3.0 | See git history for contributors
  *
- * The bridge between the jam room and this phone's player, in steering mode:
- * the room's queue is mirrored into the local player muted, so the queue
- * drawer, the cover and the progress bar all read the PC's playback, while
- * every control on the phone goes to the PC as a guest request.
+ * The bridge between the PC's channel and this phone's player. While linked,
+ * the phone's player is a mirror of the PC: its queue, its song, its playhead
+ * and its modes, corrected at every tick, so nothing can play here that the
+ * PC isn't playing. Every control on the phone goes to the PC as a request
+ * and comes back as state. Which of the two makes the sound is the speaker:
+ * the PC's, or this phone's.
  */
 
 package com.metrolist.android.fastube
 
+import android.util.Log
+import androidx.media3.common.Player
 import com.metrolist.android.playback.PlayerConnection
 import com.metrolist.shared.fastube.FastubeManager
 import com.metrolist.shared.fastube.FastubePhase
+import com.metrolist.shared.fastube.FastubeRoom
 import com.metrolist.shared.model.ArtistTiny
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.Settings
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -24,45 +30,61 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlin.math.abs
 
-/** The last mirror signature, so whole-queue rebuilds only happen on change. */
-private var lastQueueSignature: String = ""
+/** The playhead this far from the PC's is corrected; closer than that is the network's delay. */
+private const val DRIFT_MS = 1500L
 
 object FastubeController {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private val _steering = MutableStateFlow(false)
 
-    /** The phone is a steering member of the PC's room and its player is muted. */
+    /** This phone follows a PC: its player is the PC's mirror and its controls are requests. */
     val steering: StateFlow<Boolean> = _steering.asStateFlow()
 
-    private var mirrorJob: Job? = null
+    private val _speakerPhone = MutableStateFlow(false)
+
+    /** The PC plays silently and this phone carries the sound. */
+    val speakerPhone: StateFlow<Boolean> = _speakerPhone.asStateFlow()
+
+    private var phaseJob: Job? = null
     private var roomJob: Job? = null
     private var playerConnection: PlayerConnection? = null
-    private var localVolumeBeforeMute: Float? = null
-    private val json = Json { ignoreUnknownKeys = true }
+
+    /** The song ids of the queue loaded in the player: a change there reloads it. */
+    private var loadedQueue: String = ""
+    private var lastState: JsonObject? = null
+    private var cachedSongs: List<SongItem> = emptyList()
 
     /**
      * Local playback started while steering: the phone's player is the PC's
-     * mirror and muted, so user presses go to the PC as requests instead.
+     * mirror, so user presses go to the PC as requests instead.
      */
     val steeringActive: Boolean
         get() = _steering.value
 
+    /** Runs [body] as a request to the PC while steering; true when it did. */
+    inline fun steeringActiveRun(body: FastubeController.() -> Unit): Boolean {
+        if (!steeringActive) return false
+        body()
+        return true
+    }
+
     fun bind(connection: PlayerConnection) {
         playerConnection = connection
-        mirrorJob?.cancel()
-        mirrorJob =
-            FastubeManager.scope.launch {
+        phaseJob?.cancel()
+        phaseJob =
+            scope.launch {
                 FastubeManager.phase.collect { phase ->
                     val room = FastubeManager.room.value
                     // The device channel has no welcome frame and no members: a
@@ -76,11 +98,17 @@ object FastubeController {
             }
         roomJob?.cancel()
         roomJob =
-            FastubeManager.scope.launch {
+            scope.launch {
                 FastubeManager.room.collect { room ->
                     if (!_steering.value) return@collect
-                    room.state?.let { mirrorState(it) }
-                    room.tick?.let { mirrorTick(it) }
+                    try {
+                        mirror(room)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // One bad frame must not end the mirror; the next tick retries.
+                        Log.w("Fastube", "mirror failed", e)
+                    }
                 }
             }
         // Set up once: a linked phone picks its PC back up when the app starts.
@@ -96,16 +124,22 @@ object FastubeController {
 
     private fun enterSteering(connection: PlayerConnection) {
         _steering.value = true
-        localVolumeBeforeMute = connection.volume.value
+        loadedQueue = ""
+        lastState = null
+        // Quiet at once: the PC is the speaker until its state says otherwise.
         connection.pauseForFastube()
+        connection.setVolumeFromRemote(0f)
     }
 
     private fun exitSteering(connection: PlayerConnection) {
         if (!_steering.value) return
         _steering.value = false
-        lastQueueSignature = ""
-        localVolumeBeforeMute?.let { connection.setVolume(it) }
-        localVolumeBeforeMute = null
+        _speakerPhone.value = false
+        loadedQueue = ""
+        lastState = null
+        // The mirrored song is this phone's own again: stopped, not blasting.
+        connection.pauseForFastube()
+        connection.setVolumeFromRemote(Settings.shared.volume)
     }
 
     /** Leave clears the auto-join wish, too: a leave is a leave. */
@@ -120,6 +154,8 @@ object FastubeController {
     private fun JsonObject.bool(key: String): Boolean? = this[key]?.jsonPrimitive?.booleanOrNull
 
     private fun JsonObject.num(key: String): Long = this[key]?.jsonPrimitive?.longOrNull ?: 0L
+
+    private fun JsonObject.textOrNull(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
 
     private fun JsonObject.songs(): List<SongItem> {
         val rows = this["queue"]?.jsonArray?.mapNotNull { it as? JsonObject }.orEmpty()
@@ -140,8 +176,6 @@ object FastubeController {
         }
     }
 
-    private fun JsonObject.textOrNull(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull
-
     private fun JsonObject.thumb(): String? {
         val thumbs = this["thumbs"] as? JsonArray ?: return null
         // The widest thumb the PC sent, as the PC's own rows pick.
@@ -151,91 +185,174 @@ object FastubeController {
             ?.textOrNull("url")
     }
 
-    private suspend fun mirrorState(state: JsonObject) {
+    /**
+     * Makes the player match the PC: the queue, the song, the playhead, the
+     * playing state, the modes, the speaker. Called for every state and tick.
+     */
+    private suspend fun mirror(room: FastubeRoom) {
         val connection = playerConnection ?: return
-        val songs = state.songs()
-        val index = state.num("index").toInt().coerceIn(0, (songs.size - 1).coerceAtLeast(0))
-        val signature = songs.joinToString("|") { it.id } + "@" + index
-        if (signature != lastQueueSignature) {
-            lastQueueSignature = signature
-            if (songs.isNotEmpty()) {
+        val state = room.state ?: return
+        if (state !== lastState) {
+            lastState = state
+            cachedSongs = state.songs()
+        }
+        val songs = cachedSongs
+        if (songs.isEmpty()) return
+        val tick = room.tick
+        val index = (tick?.num("i") ?: state.num("index")).toInt().coerceIn(0, songs.lastIndex)
+        val wantId = (tick?.text("vid") ?: state.text("vid")).ifBlank { songs[index].id }
+        val ids = songs.joinToString("|") { it.id }
+        val pos = tick?.num("pos") ?: state.num("pos")
+
+        // The queue: reloaded only when its start changed. Songs the PC appended
+        // (autoplay) are picked up when the PC reaches them.
+        var landed = false
+        if (ids != loadedQueue) {
+            val loaded = loadedQueue
+            loadedQueue = ids
+            val grew = loaded.isNotEmpty() && ids.startsWith(loaded)
+            val local = connection.queueState.value
+            if (!grew || local.entries.none { it.song.id == wantId }) {
                 connection.playQueueFromRemote(songs, index, "FasTUBE")
+                landed = true
             }
         }
-        // Where playback is, from the state's own playhead.
-        connection.seekToFromRemote(state.num("pos"))
-        state.bool("playing")?.let { connection.setPlayingFromRemote(it) }
-    }
-
-    private suspend fun mirrorTick(tick: JsonObject) {
-        val connection = playerConnection ?: return
-        val playing = tick.bool("playing")
-        if (playing != null) connection.setPlayingFromRemote(playing)
-        // Nudge on every tick: ticks arrive every few seconds, so drift stays small.
-        connection.seekToFromRemote(tick.num("pos"))
-        // Volume: the phone stays muted while steering; the PC carries sound.
-        if (localVolumeBeforeMute == null) {
-            localVolumeBeforeMute = connection.volume.value
+        if (!landed) {
+            // The same queue, another song, or one that strayed: a skip keeps the rest loaded.
+            val local = connection.queueState.value
+            val here =
+                local.entries
+                    .getOrNull(index)
+                    ?.song
+                    ?.id
+            if (here != wantId) {
+                val at = local.entries.indexOfFirst { it.song.id == wantId }
+                if (at >= 0) {
+                    connection.skipToQueueItemFromRemote(at)
+                } else {
+                    connection.playQueueFromRemote(songs, index, "FasTUBE")
+                }
+                landed = true
+            }
         }
-        connection.setVolume(0f)
+        if (landed || abs(connection.currentPositionMs() - pos) > DRIFT_MS) {
+            connection.seekToFromRemote(pos)
+        }
+        val playing = tick?.bool("playing") ?: state.bool("playing")
+        if (playing != null && playing != connection.isPlaying.value) {
+            connection.setPlayingFromRemote(playing)
+        }
+        connection.setModesFromRemote(room.shuffle, repeatMode(room.repeat))
+
+        val onPhone = room.speaker == "phone"
+        _speakerPhone.value = onPhone
+        val volume = if (onPhone) Settings.shared.volume else 0f
+        if (abs(connection.volume.value - volume) > 0.01f) connection.setVolumeFromRemote(volume)
     }
 
-    // outgoing: local controls become guest requests
+    private fun repeatMode(mode: String): Int =
+        when (mode) {
+            "one" -> Player.REPEAT_MODE_ONE
+            "all" -> Player.REPEAT_MODE_ALL
+            else -> Player.REPEAT_MODE_OFF
+        }
+
+    // outgoing: local controls become requests to the PC
 
     private fun request(cmd: JsonObject) {
         FastubeManager.scope.launch { FastubeManager.client.request(cmd) }
     }
 
-    fun requestToggle() = request(jsonRequest("toggle"))
+    private fun cmd(kind: String): JsonObject = JsonObject(mapOf("k" to JsonPrimitive(kind)))
 
-    fun requestSkip() = request(jsonRequest("skip"))
+    private fun requestValue(
+        kind: String,
+        field: String,
+        value: Number,
+    ): JsonObject = JsonObject(mapOf("k" to JsonPrimitive(kind), field to JsonPrimitive(value)))
 
-    fun requestPrev() = request(jsonRequest("prev"))
+    fun requestToggle() = request(cmd("toggle"))
 
-    fun requestSeek(positionMs: Long) = request(jsonRequest("seek", positionMs))
+    fun requestPause() = request(cmd("pause"))
 
-    fun requestJump(index: Int) = request(jsonRequest("jump", positionMs = 0, index = index))
+    fun requestResume() = request(cmd("resume"))
 
-    fun requestVolume(v: Float) = request(jsonRequest("vol", v = v))
+    fun requestSkip() = request(cmd("skip"))
 
-    fun requestAdd(song: SongItem) {
-        val track =
+    fun requestPrev() = request(cmd("prev"))
+
+    fun requestSeek(positionMs: Long) = requestValue("seek", "pos", positionMs.coerceAtLeast(0L))
+
+    fun requestJump(index: Int) = requestValue("jump", "index", index)
+
+    fun requestVolume(v: Float) = requestValue("vol", "v", v.toDouble().coerceIn(0.0, 1.0))
+
+    fun requestShuffle(on: Boolean) = request(JsonObject(mapOf("k" to JsonPrimitive("shuffle"), "on" to JsonPrimitive(on))))
+
+    /** [mode] is a Media3 repeat mode; the PC takes it by name. */
+    fun requestRepeat(mode: Int) {
+        val name =
+            when (mode) {
+                Player.REPEAT_MODE_ONE -> "one"
+                Player.REPEAT_MODE_ALL -> "all"
+                else -> "off"
+            }
+        request(JsonObject(mapOf("k" to JsonPrimitive("repeat"), "mode" to JsonPrimitive(name))))
+    }
+
+    /** The sound comes out of this phone, or goes back to the PC. */
+    fun requestSpeaker(phone: Boolean) = request(JsonObject(mapOf("k" to JsonPrimitive("speaker"), "phone" to JsonPrimitive(phone))))
+
+    /** A tapped song starts on the PC right after the one playing. */
+    fun requestPlay(song: SongItem) = request(JsonObject(mapOf("k" to JsonPrimitive("play"), "track" to track(song))))
+
+    /** A song queued next up on the PC, not now. */
+    fun requestPlayNext(song: SongItem) = request(JsonObject(mapOf("k" to JsonPrimitive("next"), "track" to track(song))))
+
+    /** A playlist or an album: the PC plays the whole list from [startIndex]. */
+    fun requestQueue(
+        songs: List<SongItem>,
+        startIndex: Int,
+        title: String?,
+    ) {
+        if (songs.isEmpty()) return
+        request(
             JsonObject(
                 mapOf(
-                    "id" to jsonPrimitive(song.id),
-                    "title" to jsonPrimitive(song.title),
-                    "artists" to JsonArray(song.artists.map { JsonObject(mapOf("name" to jsonPrimitive(it.name))) }),
-                    "thumbs" to JsonArray(emptyList()),
+                    "k" to JsonPrimitive("queue"),
+                    "tracks" to JsonArray(songs.map(::track)),
+                    "index" to JsonPrimitive(startIndex.coerceIn(0, songs.lastIndex)),
+                    "title" to JsonPrimitive(title.orEmpty()),
                 ),
-            )
-        request(JsonObject(mapOf("k" to jsonPrimitive("add"), "track" to track)))
+            ),
+        )
     }
 
-    private fun jsonRequest(
-        kind: String,
-        positionMs: Long = 0,
-        index: Int = 0,
-        v: Float = 0f,
-    ): JsonObject {
-        val fields =
-            mutableMapOf<String, kotlinx.serialization.json.JsonElement>(
-                "k" to jsonPrimitive(kind),
-            )
-        when (kind) {
-            "seek" -> fields["pos"] = jsonPrimitive(positionMs)
-            "jump" -> fields["index"] = jsonPrimitive(index)
-            "vol" -> fields["v"] = jsonPrimitive(v.toDouble())
-        }
-        return JsonObject(fields)
+    /** Songs added to the PC's queue: at its end, or right after the current one. */
+    fun requestAddMany(
+        songs: List<SongItem>,
+        playNext: Boolean,
+    ) {
+        if (songs.isEmpty()) return
+        request(
+            JsonObject(
+                mapOf(
+                    "k" to JsonPrimitive(if (playNext) "next" else "addmany"),
+                    "tracks" to JsonArray(songs.map(::track)),
+                ),
+            ),
+        )
     }
 
-    private fun jsonPrimitive(v: String) = kotlinx.serialization.json.JsonPrimitive(v)
-
-    private fun jsonPrimitive(v: Long) = kotlinx.serialization.json.JsonPrimitive(v)
-
-    private fun jsonPrimitive(v: Int) = kotlinx.serialization.json.JsonPrimitive(v)
-
-    private fun jsonPrimitive(v: Double) = kotlinx.serialization.json.JsonPrimitive(v)
-
-    private fun jsonPrimitive(v: Float) = kotlinx.serialization.json.JsonPrimitive(v.toDouble())
+    /** What the PC needs to play and show a song; nothing it would fetch on its own. */
+    private fun track(song: SongItem): JsonObject =
+        JsonObject(
+            mapOf(
+                "id" to JsonPrimitive(song.id),
+                "title" to JsonPrimitive(song.title),
+                "artists" to JsonArray(song.artists.map { JsonObject(mapOf("name" to JsonPrimitive(it.name))) }),
+                "thumbs" to JsonArray(emptyList()),
+                "duration" to JsonPrimitive(song.duration),
+            ),
+        )
 }

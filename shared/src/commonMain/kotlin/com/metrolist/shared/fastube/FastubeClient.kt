@@ -34,6 +34,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
@@ -55,7 +56,19 @@ data class FastubeRoom(
     /** Milliseconds behind the host's clock, from the join-time pings. */
     val clockOffsetMs: Long = 0,
     val ended: Boolean = false,
+    /** Where the sound comes out on the device channel: "pc", or "phone". */
+    val speaker: String = "pc",
+    /** The PC's shuffle and repeat, as its state and ticks carry them. */
+    val shuffle: Boolean = false,
+    val repeat: String = "off",
+    val pcVolume: Float? = null,
 )
+
+/** A frame's type. A state the relay kept from before it re-tagged it arrives
+ * bare, and it is the only frame that carries a queue. */
+private fun JsonObject.type(): String? = this["t"]?.jsonPrimitive?.contentOrNull ?: if (containsKey("queue")) "state" else null
+
+private fun JsonObject.volumeOrNull(): Float? = this["volume"]?.jsonPrimitive?.floatOrNull
 
 enum class FastubePhase { CLOSED, CONNECTING, CONNECTED, RECONNECTING }
 
@@ -203,7 +216,7 @@ class FastubeClient(
             } catch (e: Exception) {
                 return
             }
-        when (obj["t"]?.jsonPrimitive?.content) {
+        when (obj.type()) {
             "welcome" -> {
                 _room.value =
                     FastubeRoom(
@@ -240,13 +253,12 @@ class FastubeClient(
             }
 
             "state" -> {
-                val ts = obj["ts"]?.jsonPrimitive?.longOrNull ?: 0L
-                _room.value = _room.value.copy(state = obj, tick = obj)
-                _events.emit(FastubeEvent.Updated(_room.value.copy(state = obj)))
+                _room.value = _room.value.copy(state = obj, tick = obj).withModes(obj)
+                _events.emit(FastubeEvent.Updated(_room.value))
             }
 
             "tick" -> {
-                _room.value = _room.value.copy(tick = obj)
+                _room.value = _room.value.copy(tick = obj).withModes(obj)
                 _events.emit(FastubeEvent.Updated(_room.value))
             }
 
@@ -286,6 +298,15 @@ class FastubeClient(
             }
         }
     }
+
+    /** The shuffle, repeat, volume and speaker a state or a tick rides along. */
+    private fun FastubeRoom.withModes(frame: JsonObject): FastubeRoom =
+        copy(
+            speaker = frame.strOrNull("speaker") ?: speaker,
+            shuffle = frame.bool("shuffle") ?: shuffle,
+            repeat = frame.strOrNull("repeat") ?: repeat,
+            pcVolume = frame.volumeOrNull() ?: pcVolume,
+        )
 
     suspend fun sendJson(obj: JsonObject) {
         val s = socket ?: return
@@ -327,6 +348,12 @@ class FastubeClient(
 
     /** Guest: ask the host for a playback command (`{"k":"seek","pos":ms}`). */
     suspend fun request(cmd: JsonObject) = sendJson(JsonObject(W.mapOf("t" to "req", "cmd" to cmd)))
+
+    /** Move the PC's volume. */
+    suspend fun requestVolume(v: Double) = request(JsonObject(W.mapOf("k" to "vol", "v" to v)))
+
+    /** The sound comes out of this phone (`phone = true`), or back on the PC. */
+    suspend fun requestSpeaker(phone: Boolean) = request(JsonObject(W.mapOf("k" to "speaker", "phone" to phone)))
 
     /** Ask the host to switch its output device (a `req` with the `out` kind). */
     suspend fun setOutput(name: String) = request(JsonObject(W.mapOf("k" to "out", "name" to name)))

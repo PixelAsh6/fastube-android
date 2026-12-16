@@ -638,6 +638,12 @@ class MediaSessionPlayer(
 
     override fun play() {
         if (isPlaybackLockedProvider()) return
+        // Steering a PC: the system's transport controls go to the PC.
+        if (com.metrolist.android.fastube.FastubeController
+                .steeringActiveRun { requestResume() }
+        ) {
+            return
+        }
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.PLAY), expectedQueue = musicPlayer.queueSnapshot())) return
         onExplicitPlay()
         setTerminalError(null)
@@ -650,6 +656,12 @@ class MediaSessionPlayer(
 
     override fun pause() {
         if (isPlaybackLockedProvider()) return
+        // Steering a PC: the system's transport controls go to the PC.
+        if (com.metrolist.android.fastube.FastubeController
+                .steeringActiveRun { requestPause() }
+        ) {
+            return
+        }
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.PAUSE))) return
         if (remotePlaybackState?.value?.isConnected == true) onRemotePlaybackChange(false) else musicPlayer.pause()
         onExplicitPause()
@@ -991,6 +1003,12 @@ class MediaSessionPlayer(
 
     override fun seekToNext() {
         if (isPlaybackLockedProvider()) return
+        // Steering a PC: the system's transport controls go to the PC.
+        if (com.metrolist.android.fastube.FastubeController
+                .steeringActiveRun { requestSkip() }
+        ) {
+            return
+        }
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.NEXT))) return
         if (extendPlaylistBeforeSkip()) return
         val mode = repeatMode.value
@@ -1005,6 +1023,12 @@ class MediaSessionPlayer(
 
     override fun seekToPrevious() {
         if (isPlaybackLockedProvider()) return
+        // Steering a PC: the system's transport controls go to the PC.
+        if (com.metrolist.android.fastube.FastubeController
+                .steeringActiveRun { requestPrev() }
+        ) {
+            return
+        }
         if (interceptDeviceConnect(DcPlaybackCommand(DcPlaybackAction.PREVIOUS))) return
         val remoteState = remotePlaybackState?.value?.takeIf { it.isConnected }
         if (remoteState == null) {
@@ -1149,6 +1173,11 @@ class MediaSessionPlayer(
 
     override fun seekTo(positionMs: Long) {
         if (isPlaybackLockedProvider()) return
+        if (com.metrolist.android.fastube.FastubeController
+                .steeringActiveRun { requestSeek(positionMs) }
+        ) {
+            return
+        }
         seekTo(getCurrentMediaItemIndex(), positionMs)
     }
 
