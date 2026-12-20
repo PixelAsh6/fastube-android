@@ -64,16 +64,26 @@ object FastubeController {
     private var roomJob: Job? = null
     private var playerConnection: PlayerConnection? = null
 
-    /** The song ids of the queue loaded in the player: a change there reloads it. */
-    private var loadedQueue: String = ""
     private var lastState: JsonObject? = null
     private var cachedSongs: List<SongItem> = emptyList()
 
     /** The PC sends a window of a long queue; this is where it starts on the PC. */
     private var windowFirst: Int = 0
 
+    /** The PC's song, as a row of its list, at the last mirror. */
+    private var pcAt: Int = 0
+
+    /** Whether the PC was playing at the last mirror: what a play or pause here acts on. */
+    private var pcPlaying: Boolean = false
+
+    /** What was last sent as the songs after the current one; the PC's list is only sent again when it changes. */
+    private var sentUpcoming: List<String> = emptyList()
+
     /** When the queue was last loaded whole: a song that keeps going missing must not reload it every tick. */
     private var lastReloadAt: Long = 0L
+
+    /** The volume the mirror last set on this phone's player. */
+    private var playerVolume: Float? = null
 
     /**
      * Local playback started while steering: the phone's player is the PC's
@@ -133,8 +143,9 @@ object FastubeController {
 
     private fun enterSteering(connection: PlayerConnection) {
         _steering.value = true
-        loadedQueue = ""
         lastState = null
+        sentUpcoming = emptyList()
+        note("steering on, phone id ${FastubeManager.phoneId}")
         // Quiet at once: the PC is the speaker until its state says otherwise.
         connection.pauseForFastube()
         connection.setVolumeFromRemote(0f)
@@ -144,8 +155,10 @@ object FastubeController {
         if (!_steering.value) return
         _steering.value = false
         _speakerPhone.value = false
-        loadedQueue = ""
+        note("steering off")
         lastState = null
+        sentUpcoming = emptyList()
+        playerVolume = null
         // The mirrored song is this phone's own again: stopped, not blasting.
         connection.pauseForFastube()
         connection.setVolumeFromRemote(Settings.shared.volume)
@@ -157,6 +170,9 @@ object FastubeController {
     }
 
     // mirror
+
+    /** logcat's "Fastube" tag: what the mirror decided, for a bug report. */
+    private fun note(text: String) = Log.i("Fastube", text)
 
     private fun JsonObject.text(key: String): String = this[key]?.jsonPrimitive?.contentOrNull.orEmpty()
 
@@ -208,67 +224,86 @@ object FastubeController {
         val songs = cachedSongs
         if (songs.isEmpty()) return
         val tick = room.tick
-        val first = state.num("first").toInt()
-        windowFirst = first
-        val index = ((tick?.num("i") ?: state.num("index")) - first).toInt().coerceIn(0, songs.lastIndex)
+        windowFirst = state.num("first").toInt()
+        val pcIndex = (tick?.num("i") ?: state.num("index")).toInt().coerceIn(0, songs.lastIndex)
         val vid = tick?.text("vid") ?: state.text("vid")
         if (vid.isBlank()) {
             // Nothing plays on the PC: nothing plays here either.
             if (connection.isPlaying.value) connection.setPlayingFromRemote(false)
             return
         }
-        val wantId = vid
-        val ids = songs.joinToString("|") { it.id }
         val pos = tick?.num("pos") ?: state.num("pos")
 
-        // The queue: reloaded only when its start changed. Songs the PC appended
-        // (autoplay) are picked up when the PC reaches them.
+        // The song: another one is a skip inside the loaded queue when it is there,
+        // and a reload when it is not.
         var landed = false
-        if (ids != loadedQueue) {
-            val loaded = loadedQueue
-            loadedQueue = ids
-            val grew = loaded.isNotEmpty() && ids.startsWith(loaded)
-            val local = connection.queueState.value
-            if (!grew || local.entries.none { it.song.id == wantId }) {
-                connection.playQueueFromRemote(songs, index, "FasTUBE")
+        var local = connection.queueState.value
+        if (local.entries
+                .getOrNull(local.currentIndex)
+                ?.song
+                ?.id != vid
+        ) {
+            val at = local.entries.indexOfFirst { it.song.id == vid }
+            if (at >= 0) {
+                note("song: ${local.entries.getOrNull(at)?.song?.title} (a skip in the loaded queue)")
+                connection.skipToQueueItemFromRemote(at)
+                landed = true
+            } else if (System.currentTimeMillis() - lastReloadAt > RELOAD_EVERY_MS) {
+                note("song: ${songs.getOrNull(pcIndex)?.title} (the queue loaded again)")
+                connection.playQueueFromRemote(songs, pcIndex, "FasTUBE")
                 lastReloadAt = System.currentTimeMillis()
                 landed = true
             }
+            local = connection.queueState.value
         }
-        if (!landed) {
-            // The same queue, another song, or one that strayed: a skip keeps the rest loaded.
-            val local = connection.queueState.value
-            val here =
-                local.entries
-                    .getOrNull(index)
-                    ?.song
-                    ?.id
-            if (here != wantId) {
-                val at = local.entries.indexOfFirst { it.song.id == wantId }
-                val stale = System.currentTimeMillis() - lastReloadAt > RELOAD_EVERY_MS
-                if (at >= 0) {
-                    connection.skipToQueueItemFromRemote(at)
-                    landed = true
-                } else if (stale) {
-                    connection.playQueueFromRemote(songs, index, "FasTUBE")
-                    lastReloadAt = System.currentTimeMillis()
-                    landed = true
-                }
+        // What follows is the PC's own list: the next song is the same on both, and
+        // nothing queued from either side is lost. Swapping it leaves the song playing.
+        val here = local.currentIndex
+        pcAt = pcIndex
+        if (here >= 0 && local.entries
+                .getOrNull(here)
+                ?.song
+                ?.id == vid
+        ) {
+            val upcoming = songs.drop(pcIndex + 1).map { it.id }
+            if (upcoming != sentUpcoming) {
+                connection.replaceUpcomingQueueFromRemote(songs.drop(pcIndex + 1))
+                sentUpcoming = upcoming
             }
         }
-        if (landed || abs(connection.currentPositionMs() - pos) > DRIFT_MS) {
-            connection.seekToFromRemote(pos)
-        }
         val playing = tick?.bool("playing") ?: state.bool("playing")
-        if (playing != null && playing != connection.isPlaying.value) {
-            connection.setPlayingFromRemote(playing)
+        if (playing != null) {
+            // Against the intent, not `isPlaying`: a stream still loading counts as
+            // playing here, and must not start after the PC has gone quiet.
+            pcPlaying = playing
+            if (playing != connection.wantsPlaybackState.value) {
+                note(if (playing) "play, as the PC plays" else "pause, as the PC is paused")
+                connection.setPlayingFromRemote(playing)
+            }
         }
         connection.setModesFromRemote(room.shuffle, repeatMode(room.repeat))
 
-        val onPhone = room.speaker == "phone"
+        // This phone carries the sound when the PC's state names it.
+        val onPhone = room.speaker == FastubeManager.phoneId
+        if (onPhone != _speakerPhone.value) note(if (onPhone) "speaker: this phone" else "speaker: the PC")
         _speakerPhone.value = onPhone
-        val volume = if (onPhone) Settings.shared.volume else 0f
-        if (abs(connection.volume.value - volume) > 0.01f) connection.setVolumeFromRemote(volume)
+        if (onPhone) {
+            // This phone carries the sound, at its own volume.
+            val target = Settings.shared.volume
+            val set = playerVolume
+            if (set == null || abs(set - target) > 0.01f) {
+                connection.setVolumeFromRemote(target)
+                playerVolume = target
+            }
+        } else {
+            // The PC carries the sound: this phone is silent, and its volume control is the PC's.
+            val set = playerVolume
+            if (set == null || set > 0.01f) {
+                connection.setVolumeFromRemote(0f)
+                playerVolume = 0f
+            }
+            room.pcVolume?.let { connection.setVolumeShownFromRemote(it) }
+        }
     }
 
     private fun repeatMode(mode: String): Int =
@@ -292,7 +327,9 @@ object FastubeController {
         value: Number,
     ): JsonObject = JsonObject(mapOf("k" to JsonPrimitive(kind), field to JsonPrimitive(value)))
 
-    fun requestToggle() = request(cmd("toggle"))
+    /** Pause or resume by the PC's own state, never a blind toggle: a button that lags
+     * behind must not start a song the user meant to stop. */
+    fun requestPlayPause() = request(cmd(if (pcPlaying) "pause" else "resume"))
 
     fun requestPause() = request(cmd("pause"))
 
@@ -304,8 +341,29 @@ object FastubeController {
 
     fun requestSeek(positionMs: Long) = requestValue("seek", "pos", positionMs.coerceAtLeast(0L))
 
-    /** [index] is a row of the mirrored queue; the PC counts from its own start. */
-    fun requestJump(index: Int) = requestValue("jump", "index", index + windowFirst)
+    /**
+     * [index] is a row of this phone's queue. The rows after the current song are the
+     * PC's own, in its order; a row before it is found by its song in the PC's window.
+     */
+    fun requestJump(index: Int) {
+        val local = playerConnection?.queueState?.value ?: return
+        val current = local.currentIndex
+        if (current < 0) return
+        val pcIndex =
+            if (index > current) {
+                pcAt + (index - current)
+            } else {
+                val id =
+                    local.entries
+                        .getOrNull(index)
+                        ?.song
+                        ?.id ?: return
+                val at = cachedSongs.indexOfFirst { it.id == id }
+                if (at < 0) return
+                windowFirst + at
+            }
+        requestValue("jump", "index", pcIndex)
+    }
 
     fun requestVolume(v: Float) = requestValue("vol", "v", v.toDouble().coerceIn(0.0, 1.0))
 
@@ -323,7 +381,13 @@ object FastubeController {
     }
 
     /** The sound comes out of this phone, or goes back to the PC. */
-    fun requestSpeaker(phone: Boolean) = request(JsonObject(mapOf("k" to JsonPrimitive("speaker"), "phone" to JsonPrimitive(phone))))
+    fun requestSpeaker(phone: Boolean) = requestSpeaker(phone, FastubeManager.phoneId)
+
+    /** As [requestSpeaker], for a phone known by its id. */
+    fun requestSpeaker(
+        phone: Boolean,
+        id: String,
+    ) = request(JsonObject(mapOf("k" to JsonPrimitive("speaker"), "phone" to JsonPrimitive(phone), "id" to JsonPrimitive(id))))
 
     /** A tapped song starts on the PC right after the one playing. */
     fun requestPlay(song: SongItem) = request(JsonObject(mapOf("k" to JsonPrimitive("play"), "track" to track(song))))

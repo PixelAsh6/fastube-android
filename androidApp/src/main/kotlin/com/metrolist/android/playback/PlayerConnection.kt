@@ -78,6 +78,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.jetbrains.compose.resources.getString
 import timber.log.Timber
+import kotlin.math.abs
 
 /** The phone's steering bridge: while it is active, playback goes to the PC as requests. */
 private val steer get() = com.metrolist.android.fastube.FastubeController
@@ -640,7 +641,9 @@ class PlayerConnection(
         }
         scope.launch {
             player.volume.collect {
-                if (!_castState.value.isConnected) _volume.value = it
+                // While the PC is the speaker, the control shows the PC's volume instead.
+                val pcIsSpeaker = steer.steeringActive && !steer.speakerPhone.value
+                if (!_castState.value.isConnected && !pcIsSpeaker) _volume.value = it
             }
         }
         scope.launch {
@@ -1230,7 +1233,7 @@ class PlayerConnection(
         Settings.shared.pendingContinuePlayback = false
         if (steer.steeringActive) {
             steer
-                .requestToggle()
+                .requestPlayPause()
             return
         }
         if (deferUntilConnected { togglePlayPause() }) return
@@ -1290,7 +1293,12 @@ class PlayerConnection(
     }
 
     override fun setVolume(volume: Float) {
-        if (steer.steeringActive && !steer.speakerPhone.value) return
+        if (steer.steeringActive && !steer.speakerPhone.value) {
+            // The PC is the speaker: this control is the PC's volume.
+            steer.requestVolume(volume.coerceIn(0f, 1f))
+            _volume.value = volume.coerceIn(0f, 1f)
+            return
+        }
         if (AndroidDeviceConnect.intercept(DcPlaybackCommand(DcPlaybackAction.VOLUME, volume = volume))) return
         if (deferUntilConnected { setVolume(volume) }) return
         val service = musicService ?: return
@@ -1922,7 +1930,19 @@ class PlayerConnection(
     ): String? {
         awaitConnected()
         reserveExplicitPlaybackGeneration()
-        return musicService?.playQueueFromRemote(songs, startIndex, title)
+        // The PC's queue arrives in play order. This phone's own shuffle setting must
+        // not reorder it, or the next song would be a different one here.
+        val mirror = steer.steeringActive
+        val shownShuffle = _shuffleModeEnabled.value
+        if (mirror) {
+            _shuffleModeEnabled.value = false
+            musicService?.media3Player?.shuffleModeEnabled = false
+        }
+        try {
+            return musicService?.playQueueFromRemote(songs, startIndex, title)
+        } finally {
+            if (mirror) _shuffleModeEnabled.value = shownShuffle
+        }
     }
 
     fun setQueueTitleFromRemote(title: String?) {
@@ -1990,6 +2010,11 @@ class PlayerConnection(
             musicService?.media3Player?.repeatMode = repeatMode
             _repeatMode.value = repeatMode
         }
+    }
+
+    /** What the app's volume control shows: the PC's volume while the PC is the speaker. */
+    fun setVolumeShownFromRemote(volume: Float) {
+        if (abs(_volume.value - volume) > 0.01f) _volume.value = volume
     }
 
     fun setVolumeFromRemote(volume: Float) {

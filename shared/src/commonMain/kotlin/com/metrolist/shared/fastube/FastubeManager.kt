@@ -12,6 +12,7 @@ package com.metrolist.shared.fastube
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.metrolist.shared.deviceconnect.getDeviceModelString
 import com.metrolist.shared.network.createHttpClient
 import com.metrolist.shared.settings.Settings
 import kotlinx.coroutines.CoroutineScope
@@ -22,6 +23,9 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/** How often a linked phone says it's on the PC's channel. */
+private const val HELLO_EVERY_MS = 10_000L
 
 object FastubeManager {
     // Dispatchers.IO is JVM-only (internal on native); the session's work
@@ -42,7 +46,15 @@ object FastubeManager {
     var deviceLinked by mutableStateOf(Settings.shared.fastubeDeviceLinked)
         private set
 
+    /**
+     * This phone's own id on the PC's channel: made once and kept. The PC
+     * tells the phones on its channel apart by it, as "Play on" lists them.
+     */
+    val phoneId: String
+        get() = Settings.shared.fastubePhoneId.ifBlank { FastubeCode.newCode().also { Settings.shared.fastubePhoneId = it } }
+
     private var rejoin: Job? = null
+    private var hello: Job? = null
 
     /**
      * The sheet's row for the PC: its current output device when the host
@@ -94,8 +106,28 @@ object FastubeManager {
         deviceLinked = true
         val base = relay.trimEnd('/')
         val ok = client.join(base, deviceId, displayName(), create = false, remote = false, mode = FastubeMode.DEVICE)
-        if (ok) watchRejoin(base, deviceId)
+        if (ok) {
+            watchRejoin(base, deviceId)
+            watchHello()
+        }
         return ok
+    }
+
+    /**
+     * While linked, this phone says it is on the channel as soon as it's on
+     * it and every [HELLO_EVERY_MS] after. The PC lists it under "Play on"
+     * while it hears that, and drops it when it stops.
+     */
+    private fun watchHello() {
+        hello?.cancel()
+        hello =
+            scope.launch {
+                while (isActive) {
+                    client.phase.first { it == FastubePhase.CONNECTED }
+                    client.hello(phoneId, getDeviceModelString())
+                    delay(HELLO_EVERY_MS)
+                }
+            }
     }
 
     /** Rejoin after every drop while the link is wanted. */
@@ -122,6 +154,8 @@ object FastubeManager {
         Settings.shared.fastubeDeviceLinked = false
         rejoin?.cancel()
         rejoin = null
+        hello?.cancel()
+        hello = null
     }
 
     /** Leave whatever is connected and stop the device auto-rejoin. */

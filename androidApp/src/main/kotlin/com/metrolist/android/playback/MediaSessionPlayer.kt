@@ -65,6 +65,9 @@ import kotlinx.coroutines.launch
 import timber.log.Timber
 import java.util.concurrent.CopyOnWriteArraySet
 
+/** The phone's steering bridge. */
+private val FASTUBE get() = com.metrolist.android.fastube.FastubeController
+
 private data class QueuePeriodUid(
     val entryKey: Long,
     val songId: String,
@@ -369,6 +372,9 @@ class MediaSessionPlayer(
     }
 
     private val listeners = CopyOnWriteArraySet<Player.Listener>()
+
+    /** The PC's volume before the system muted it, for unmuting. */
+    private var pcVolumeBeforeMute: Float = 0.5f
     private var publishedPlaybackState: PublishedPlaybackState? = null
     private val remoteVolumeTracker = RemoteVolumeTracker(remotePlaybackState?.value?.volume)
     private val timelineCache = MediaSessionTimelineCache(artworkUri)
@@ -586,6 +592,16 @@ class MediaSessionPlayer(
                 listeners.forEach { it.onAvailableCommandsChanged(getAvailableCommands()) }
                 publishTimeline(Player.TIMELINE_CHANGE_REASON_SOURCE_UPDATE)
             }
+        }
+        // The PC's volume, shown to the system while the PC is this phone's speaker.
+        scope.launch {
+            com.metrolist.shared.fastube.FastubeManager.room
+                .map { Triple(FASTUBE.steeringActive, it.speaker, it.pcVolume) }
+                .distinctUntilChanged()
+                .collect { publishDeviceVolume() }
+        }
+        scope.launch {
+            FASTUBE.steering.collect { publishDeviceVolume() }
         }
         remotePlaybackState?.let { state ->
             scope.launch {
@@ -903,8 +919,15 @@ class MediaSessionPlayer(
 
     override fun getCurrentCues(): CueGroup = CueGroup.EMPTY_TIME_ZERO
 
+    /** True while this phone mirrors a PC that is the speaker: the system's volume keys move the PC's volume. */
+    private val pcIsSpeaker: Boolean
+        get() =
+            FASTUBE.steeringActive &&
+                com.metrolist.shared.fastube.FastubeManager.room.value.speaker != "phone" &&
+                remotePlaybackState?.value?.isConnected != true
+
     override fun getDeviceInfo(): DeviceInfo =
-        if (remotePlaybackState?.value?.isConnected == true) {
+        if (remotePlaybackState?.value?.isConnected == true || pcIsSpeaker) {
             DeviceInfo
                 .Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE)
                 .setMinVolume(0)
@@ -914,14 +937,33 @@ class MediaSessionPlayer(
             DeviceInfo.UNKNOWN
         }
 
-    override fun getDeviceVolume(): Int = castVolumePercent(remotePlaybackState?.value?.volume ?: 0f)
+    override fun getDeviceVolume(): Int =
+        if (pcIsSpeaker) {
+            castVolumePercent(com.metrolist.shared.fastube.FastubeManager.room.value.pcVolume ?: 1f)
+        } else {
+            castVolumePercent(remotePlaybackState?.value?.volume ?: 0f)
+        }
 
-    override fun isDeviceMuted(): Boolean = remotePlaybackState?.value?.isConnected == true && getDeviceVolume() == 0
+    override fun isDeviceMuted(): Boolean = getDeviceVolume() == 0 && (remotePlaybackState?.value?.isConnected == true || pcIsSpeaker)
+
+    /** Tells the system the device or its volume changed, as the cast state does. */
+    private fun publishDeviceVolume() {
+        listeners.forEach { listener ->
+            listener.onDeviceInfoChanged(getDeviceInfo())
+            listener.onDeviceVolumeChanged(getDeviceVolume(), isDeviceMuted)
+        }
+    }
 
     override fun setDeviceVolume(
         volume: Int,
         flags: Int,
     ) {
+        if (pcIsSpeaker) {
+            val target = volume.coerceIn(0, 100) / 100f
+            if (target > 0f) pcVolumeBeforeMute = target
+            FASTUBE.requestVolume(target)
+            return
+        }
         if (remotePlaybackState?.value?.isConnected != true) return
         val normalized = volume.coerceIn(0, 100) / 100f
         remoteVolumeTracker.observe(normalized)
@@ -932,6 +974,10 @@ class MediaSessionPlayer(
         muted: Boolean,
         flags: Int,
     ) {
+        if (pcIsSpeaker) {
+            FASTUBE.requestVolume(if (muted) 0f else pcVolumeBeforeMute)
+            return
+        }
         setDeviceVolume(castVolumePercent(remoteVolumeTracker.volumeForMutedState(muted)), flags)
     }
 

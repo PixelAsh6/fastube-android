@@ -111,6 +111,7 @@ import com.metrolist.shared.constants.FastubeDeviceIdKey
 import com.metrolist.shared.constants.FastubeDeviceLinkedKey
 import com.metrolist.shared.constants.FastubeLastCodeKey
 import com.metrolist.shared.constants.FastubeNameKey
+import com.metrolist.shared.constants.FastubePhoneIdKey
 import com.metrolist.shared.constants.FastubeRelayUrlKey
 import com.metrolist.shared.constants.FloatingNavBarKey
 import com.metrolist.shared.constants.FloatingTopBarKey
@@ -808,6 +809,7 @@ class Settings(
     var fastubeLastCode by preference(FastubeLastCodeKey, "")
     var fastubeDeviceId by preference(FastubeDeviceIdKey, "")
     var fastubeDeviceLinked by preference(FastubeDeviceLinkedKey, false)
+    var fastubePhoneId by preference(FastubePhoneIdKey, "")
     var listenTogetherServerUrl by preference(DEFAULT_LISTEN_TOGETHER_SERVER_URL)
     var listenTogetherCustomServers by preference("")
     var listenTogetherServerMetadata by preference(ListenTogetherServerMetadataKey, "{}")

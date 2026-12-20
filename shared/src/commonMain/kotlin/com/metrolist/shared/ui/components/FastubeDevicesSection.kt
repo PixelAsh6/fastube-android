@@ -23,15 +23,12 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -58,7 +55,6 @@ import com.metrolist.shared.generated.resources.fastube_guests_control
 import com.metrolist.shared.generated.resources.fastube_join
 import com.metrolist.shared.generated.resources.fastube_leave
 import com.metrolist.shared.generated.resources.fastube_outputs
-import com.metrolist.shared.generated.resources.fastube_pc_volume
 import com.metrolist.shared.generated.resources.fastube_relay_hint
 import com.metrolist.shared.generated.resources.fastube_this_phone
 import com.metrolist.shared.generated.resources.fastube_title
@@ -96,14 +92,14 @@ internal fun FastubeDevicesSection(modifier: Modifier = Modifier) {
             )
             // Where the sound comes out: this phone, or one of the PC's outputs.
             BlockLabel(stringResource(Res.string.fastube_outputs))
-            val onPhone = room.speaker == "phone"
+            val onPhone = room.speaker == FastubeManager.phoneId
             OutputRow(
                 name = stringResource(Res.string.fastube_this_phone),
                 active = onPhone,
                 first = true,
                 last = room.hostOutputs.isEmpty(),
             ) {
-                scope.launch { FastubeManager.client.requestSpeaker(!onPhone) }
+                scope.launch { FastubeManager.client.requestSpeaker(!onPhone, FastubeManager.phoneId) }
             }
             room.hostOutputs.forEachIndexed { index, name ->
                 OutputRow(
@@ -112,10 +108,13 @@ internal fun FastubeDevicesSection(modifier: Modifier = Modifier) {
                     first = false,
                     last = index == room.hostOutputs.lastIndex,
                 ) {
-                    scope.launch { FastubeManager.client.setOutput(name) }
+                    scope.launch {
+                        // Picking where the PC plays is also handing the sound back to it.
+                        if (onPhone) FastubeManager.client.requestSpeaker(false, FastubeManager.phoneId)
+                        FastubeManager.client.setOutput(name)
+                    }
                 }
             }
-            if (!onPhone) PcVolume(room)
             Button(
                 onClick = { scope.launch { FastubeManager.disconnect() } },
                 shapes = ButtonDefaults.shapes(),
@@ -258,40 +257,6 @@ private fun OutputRow(
             name,
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-        )
-    }
-}
-
-/** The PC's volume, moved from here while the PC is the speaker. */
-@Composable
-private fun PcVolume(room: FastubeRoom) {
-    val scope = rememberCoroutineScope()
-    var shown by remember { mutableFloatStateOf(room.pcVolume ?: 1f) }
-    var moving by remember { mutableStateOf(false) }
-    LaunchedEffect(room.pcVolume) {
-        if (!moving) room.pcVolume?.let { shown = it }
-    }
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            stringResource(Res.string.fastube_pc_volume),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Slider(
-            value = shown,
-            onValueChange = {
-                moving = true
-                shown = it
-            },
-            onValueChangeFinished = {
-                moving = false
-                scope.launch { FastubeManager.client.requestVolume(shown.toDouble()) }
-            },
-            modifier = Modifier.weight(1f),
         )
     }
 }

@@ -773,6 +773,13 @@ fun MetrolistApp(
             }
         }
 
+        // Linking to a PC puts an end to "continue playback?" on this phone.
+        LaunchedEffect(Unit) {
+            com.metrolist.android.fastube.FastubeController.steering.collect { steering ->
+                if (steering) showContinuePlaybackPrompt = false
+            }
+        }
+
         val resumeOnOpenMode = Settings.shared.resumeOnOpenMode
         val pendingContinuePlayback = Settings.shared.pendingContinuePlayback
         LaunchedEffect(currentSong, isPlaying, pendingContinuePlayback, resumeOnOpenMode) {
@@ -781,7 +788,9 @@ fun MetrolistApp(
                 pendingContinuePlayback &&
                 !continuePlaybackPromptHandled &&
                 currentSong != null &&
-                !isPlaying
+                !isPlaying &&
+                // A phone that mirrors a PC does not start it on its own.
+                !com.metrolist.android.fastube.FastubeController.steeringActive
             ) {
                 continuePlaybackPromptHandled = true
                 if (resumeOnOpenMode == ResumeOnOpenMode.CONTINUE) {

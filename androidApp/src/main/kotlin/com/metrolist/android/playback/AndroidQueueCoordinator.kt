@@ -703,7 +703,14 @@ internal class AndroidQueueCoordinator(
         if (isExplicitRadioQueue) pendingRadioBootstrapSeedId = seedSongId
         if (!PlaybackNetworkStateStore.current.connected) return
         if (!canBootstrapRecommendations()) return
-        if (AndroidDeviceConnect.manager.remote.isFollowing || AndroidListenTogetherManager.isGuestPlaybackLocked) return
+        // A phone mirroring a PC plays the PC's list, not recommendations of its own.
+        if (
+            AndroidDeviceConnect.manager.remote.isFollowing ||
+            AndroidListenTogetherManager.isGuestPlaybackLocked ||
+            com.metrolist.android.fastube.FastubeController.steeringActive
+        ) {
+            return
+        }
         val sessionId = queueSessionId
         val requestGeneration = ++recommendationRequestGeneration
         recommendationBootstrapJob?.cancel()

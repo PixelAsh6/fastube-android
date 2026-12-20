@@ -57,7 +57,7 @@ data class FastubeRoom(
     /** Milliseconds behind the host's clock, from the join-time pings. */
     val clockOffsetMs: Long = 0,
     val ended: Boolean = false,
-    /** Where the sound comes out on the device channel: "pc", or "phone". */
+    /** Where the sound comes out on the device channel: "pc", or the id of the phone that carries it. */
     val speaker: String = "pc",
     /** The PC's shuffle and repeat, as its state and ticks carry them. */
     val shuffle: Boolean = false,
@@ -353,8 +353,17 @@ class FastubeClient(
     /** Move the PC's volume. */
     suspend fun requestVolume(v: Double) = request(JsonObject(W.mapOf("k" to "vol", "v" to v)))
 
-    /** The sound comes out of this phone (`phone = true`), or back on the PC. */
-    suspend fun requestSpeaker(phone: Boolean) = request(JsonObject(W.mapOf("k" to "speaker", "phone" to phone)))
+    /** The sound comes out of this phone (`phone = true`, by its `id`), or back on the PC. */
+    suspend fun requestSpeaker(
+        phone: Boolean,
+        id: String,
+    ) = request(JsonObject(W.mapOf("k" to "speaker", "phone" to phone, "id" to id)))
+
+    /** This phone is on the channel: its id and its name, for the PC's "Play on". */
+    suspend fun hello(
+        id: String,
+        name: String,
+    ) = request(JsonObject(W.mapOf("k" to "hello", "id" to id, "name" to name)))
 
     /** Ask the host to switch its output device (a `req` with the `out` kind). */
     suspend fun setOutput(name: String) = request(JsonObject(W.mapOf("k" to "out", "name" to name)))
